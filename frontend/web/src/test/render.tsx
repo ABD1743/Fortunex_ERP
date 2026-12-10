@@ -23,7 +23,15 @@ export function fakeApi(routes: Record<string, unknown>, send: (...args: unknown
 }
 
 /** Render a page inside the providers the app uses, at ``path`` matched by ``pattern``. */
-export function renderPage(ui: ReactElement, { api, path = "/", pattern = "*" }: { api: ApiClient; path?: string; pattern?: string }) {
+export function renderPage(
+  ui: ReactElement,
+  {
+    api,
+    path = "/",
+    pattern = "*",
+    otherRoutes = {},
+  }: { api: ApiClient; path?: string; pattern?: string; otherRoutes?: Record<string, ReactElement> },
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <ThemeProvider theme={theme}>
@@ -32,6 +40,9 @@ export function renderPage(ui: ReactElement, { api, path = "/", pattern = "*" }:
           <MemoryRouter initialEntries={[path]}>
             <Routes>
               <Route path={pattern} element={ui} />
+              {Object.entries(otherRoutes).map(([route, element]) => (
+                <Route key={route} path={route} element={element} />
+              ))}
             </Routes>
           </MemoryRouter>
         </ApiContext.Provider>

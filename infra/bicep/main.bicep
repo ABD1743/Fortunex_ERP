@@ -34,6 +34,12 @@ param dbAppPassword string
 @secure()
 param djangoSecretKey string
 
+@description('Web app address used in notification e-mail links, e.g. https://erp.fortunex.example. Empty: no e-mail.')
+param webBaseUrl string = ''
+
+@description('Shared mailbox notification e-mails are sent from (Mail.Send granted to the managed identity). Empty: in-app only.')
+param notifyMailbox string = ''
+
 var prefix = 'fx-erp-${environmentName}'
 var compactPrefix = 'fxerp${environmentName}'
 var isProd = environmentName == 'prod'
@@ -124,6 +130,8 @@ module apps 'modules/containerapps.bicep' = {
     dbAdminLogin: postgresAdminLogin
     entraTenantId: entraTenantId
     entraApiAudiences: entraApiAudiences
+    webBaseUrl: webBaseUrl
+    notifyMailbox: notifyMailbox
   }
 }
 

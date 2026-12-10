@@ -69,7 +69,11 @@ include_external_packages = true
 [[tool.importlinter.contracts]]
 name = "Domain layer is framework-free"
 type = "forbidden"
-source_modules = ["fortunex.shared_kernel.domain", "fortunex.platform.approvals.domain"]
+source_modules = [
+  "fortunex.shared_kernel.domain",
+  "fortunex.platform.approvals.domain",
+  "fortunex.platform.notifications.domain",
+]
 forbidden_modules = ["django", "rest_framework", "psycopg"]
 
 [[tool.importlinter.contracts]]
@@ -85,5 +89,12 @@ source_modules = [
   "fortunex.platform.audit",
   "fortunex.platform.observability",
   "fortunex.platform.approvals",
+  "fortunex.platform.notifications",
 ]
 forbidden_modules = ["fortunex.modules"]
+
+[[tool.importlinter.contracts]]
+name = "Notifications are generic: producers depend on them, never the reverse"
+type = "forbidden"
+source_modules = ["fortunex.platform.notifications"]
+forbidden_modules = ["fortunex.platform.approvals"]

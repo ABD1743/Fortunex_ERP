@@ -1,5 +1,5 @@
 // Container Apps environment, the API app and its jobs (migrations, audit sealing, approval
-// deadlines, partitions).
+// deadlines, notification e-mail, partitions and retention).
 param prefix string
 param location string
 param tags object
@@ -19,8 +19,15 @@ param dbName string
 param dbAdminLogin string
 param entraTenantId string
 param entraApiAudiences string
+@description('Web app address for links in notification e-mails; empty disables e-mail')
+param webBaseUrl string = ''
+@description('Shared mailbox notification e-mails are sent from; empty disables e-mail')
+param notifyMailbox string = ''
 
 var apiName = 'ca-${prefix}-api'
+
+// E-mail needs both a sender mailbox and the web address for links; otherwise notifications stay in-app.
+var emailEnabled = !empty(notifyMailbox) && !empty(webBaseUrl)
 
 resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
   name: 'cae-${prefix}'
@@ -54,6 +61,9 @@ var commonEnv = [
   { name: 'ENTRA_API_AUDIENCES', value: entraApiAudiences }
   { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
   { name: 'AZURE_CLIENT_ID', value: identityClientId }
+  { name: 'EMAIL_SENDER', value: emailEnabled ? 'fortunex.platform.notifications.channels.graph.GraphEmailSender' : '' }
+  { name: 'NOTIFY_MAILBOX', value: emailEnabled ? notifyMailbox : '' }
+  { name: 'WEB_BASE_URL', value: webBaseUrl }
 ]
 
 var ownerEnv = concat(commonEnv, [
@@ -207,6 +217,38 @@ resource approvalDeadlineJob 'Microsoft.App/jobs@2024-03-01' = {
   }
 }
 
+// Notification e-mail outbox (Microsoft Graph sendMail). At-least-once; each delivery in its own
+// transaction, rows claimed with SKIP LOCKED so an overlapping run is harmless.
+resource notifyDispatchJob 'Microsoft.App/jobs@2024-03-01' = if (emailEnabled) {
+  name: 'caj-${prefix}-notify-dispatch'
+  location: location
+  tags: tags
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identityId}': {} } }
+  properties: {
+    environmentId: environment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      triggerType: 'Schedule'
+      replicaTimeout: 300
+      replicaRetryLimit: 0
+      scheduleTriggerConfig: { cronExpression: '* * * * *', parallelism: 1, replicaCompletionCount: 1 }
+      registries: registries
+      secrets: jobSecrets
+    }
+    template: {
+      containers: [
+        {
+          name: 'notify-dispatch'
+          image: apiImage
+          resources: { cpu: json('0.25'), memory: '0.5Gi' }
+          command: ['python', 'manage.py', 'dispatch_notifications']
+          env: ownerEnv
+        }
+      ]
+    }
+  }
+}
+
 resource partitionJob 'Microsoft.App/jobs@2024-03-01' = {
   name: 'caj-${prefix}-audit-maint'
   location: location
@@ -230,7 +272,7 @@ resource partitionJob 'Microsoft.App/jobs@2024-03-01' = {
           image: apiImage
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
           command: ['/bin/sh', '-c']
-          args: ['python manage.py ensure_audit_partitions && python manage.py verify_audit_chain']
+          args: ['python manage.py ensure_audit_partitions && python manage.py verify_audit_chain && python manage.py purge_notifications']
           env: ownerEnv
         }
       ]

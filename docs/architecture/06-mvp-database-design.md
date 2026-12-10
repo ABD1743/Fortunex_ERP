@@ -416,7 +416,7 @@ UNIQUE (request_id, step_no) · INDEX (status, due_at) and (status, escalate_at)
 ### core.approval_action  (timeline, append-only)
 [B][C] · `request_id FK` · `step_id FK NULL` · `action` CHECK in (`SUBMITTED`,`APPROVED`,`REJECTED`,`RETURNED`,`CANCELLED`,`REMINDED`,`ESCALATED`,`ESCALATION_FAILED`) · `actor_id FK NULL` (NULL = system job) · `comment` · `occurred_at`. UPDATE and DELETE are refused by trigger.
 
-**Deadline job:** `manage.py process_approval_deadlines`, Container Apps job every 15 minutes (owner role, one transaction per step, `SKIP LOCKED`). **Events** (in-process, published inside the transaction for the notification outbox): `ApprovalStepActivated`, `ApprovalReminderDue`, `ApprovalEscalated`, `ApprovalCompleted`.
+**Deadline job:** `manage.py process_approval_deadlines`, Container Apps job every 15 minutes (owner role, one transaction per step, `SKIP LOCKED`). **Events** (in-process, published inside the transaction): `ApprovalStepActivated`, `ApprovalReminderDue`, `ApprovalEscalated`, `ApprovalCompleted`. The notification framework (§7.17) subscribes to them.
 
 **Seed (from the ERP Entry SOP, `manage.py seed_approval_policies`):** SALE_ORDER 1: BH/MM (team) · ORDER_COSTING 1: BH/MM, 2: MANAGEMENT · BOM 1: INTERNAL_AUDIT, 2: BH/MM · RMPO 1: BH/MM · FACTORY_ALLOCATION 1: MANAGEMENT · SALES_CONTRACT (GMPO) 1: MANAGEMENT · SALE_ORDER_REVISION / SALES_CONTRACT_REVISION 1: MANAGEMENT · CONTAINER_COSTING 1: COMMERCIAL_HEAD (HOD), 2: MANAGEMENT · PARTY 1: COMMERCIAL_HEAD · PAYMENT 1: ACCOUNTS_HEAD, 2: MANAGEMENT. All due Day 0 (approve on the day of entry), escalate to MANAGEMENT after 1 business day; MANAGEMENT steps escalate to nobody.
 
@@ -604,6 +604,8 @@ erDiagram
 | sales_contract | `(group_id, sc_no)`; `(factory_id, status)`; `(customer_id, status)` | SC lookups |
 | sc_line | `(order_delivery_id)`; `(sale_order_style_id)` | allocation check |
 | approval_step_approver / approval_step | `(user_id, step_id)`; `(status, due_at)`, `(status, escalate_at)` | "waiting for me", deadline job |
+| notification | `(recipient_id, created_at DESC)`; `(recipient_id) WHERE read_at IS NULL`; `(created_at)` | bell, inbox, unread count, retention |
+| notification_delivery | `(next_attempt_at) WHERE status = 'PENDING'`; `(status, created_at DESC)` | e-mail dispatch job, delivery log |
 | ta_task | `(company_id, status, COALESCE(revised_date, planned_date))` | delay report |
 
 * **Partitions:** audit log monthly, outbox daily; `order_line_breakdown` and `order_pack_ratio` are unpartitioned until 50M rows (≈ 10M pcs/yr gives ~1–2M breakdown rows/yr).
@@ -637,3 +639,25 @@ erDiagram
 5. Is the SC serial (2601…) group-wide in every year, and does each entity keep its own prefix (`FL`, `IG`; what do HL, RG and DTL use)?
 6. Pilot business team for cut-over (recommendation in the roadmap).
 7. Can BlueKaktus provide a full export of styles, sale orders, costings and SCs with attachments, and when?
+
+---
+
+## 7.17 Schema `core` — notifications — *implemented (Sprint 1)*
+
+Generic in-app and e-mail notifications for every module ([guide](../modules/notification-framework.md)). Producers call `fortunex.platform.notifications.services.notify` inside their own transaction, usually from an event subscriber, so a notification exists exactly when the business change commits. E-mail is an outbox: a `PENDING` delivery row is written with the notification and a job sends it later. No AI columns: notifications are written by the system from events, never drafted by AI (see the guide, §1).
+
+### core.notification
+[B][G], **no audit** (high-volume, derived from audited events) · `company_id FK core.company NULL` (the company of the record; NULL = group-wide) · `recipient_id FK adm.user` · `type_code varchar(80)` (registered type, `module.event`, e.g. `approvals.step_waiting`; CHECK format) · `category` CHECK in (`APPROVAL`,`AI`,`SYSTEM`) · `title varchar(200)` (CHECK not blank) · `body varchar(2000)` · `link varchar(500)` (web-app path; CHECK empty, or starts with `/` and not `//`) · `subject_type varchar(60)` · `subject_id uuid NULL` · `dedupe_key varchar(200)` · `read_at timestamptz NULL`
+UNIQUE (recipient_id, dedupe_key) — the same event twice gives one notification · INDEX (recipient_id, created_at DESC) · partial INDEX (recipient_id) WHERE read_at IS NULL · INDEX (created_at).
+
+### core.notification_delivery  (e-mail outbox)
+[B][G], no audit · `notification_id FK CASCADE` · `channel` CHECK in (`EMAIL`) · `address varchar(254)` (snapshot) · `status` CHECK in (`PENDING`,`SENT`,`FAILED`,`SKIPPED`) · `attempts smallint` · `next_attempt_at` · `last_attempt_at` · `sent_at` · `last_error varchar(300)`
+UNIQUE (notification_id, channel) · CHECK status = `SENT` ⇒ sent_at set · partial INDEX (next_attempt_at) WHERE status = 'PENDING' · INDEX (status, created_at DESC).
+
+### core.notification_preference
+[B][G] · `user_id FK adm.user` · `type_code` · `channel` CHECK in (`EMAIL`) · `enabled bool` · UNIQUE (user_id, type_code, channel). No row = the type's default. Types marked *mandatory* (approval escalation) cannot be switched off; the service refuses it.
+
+**RLS.** `notification`: INSERT within the group and a visible company (or NULL); SELECT only by the recipient, or by the user who created it (so the producer can read back what it inserted), and only while the company is visible; UPDATE (mark read) only by the recipient; no DELETE policy (retention runs as the owner role). `notification_preference`: SELECT group-wide (producers read recipients' choices), INSERT/UPDATE only for the user's own rows. `notification_delivery`: group RLS; only the owner-role job sends.
+
+**Jobs.** `manage.py dispatch_notifications`, every minute (owner role): claims due deliveries with `SKIP LOCKED`, one transaction each, sends through Microsoft Graph `sendMail` from the shared mailbox (`NOTIFY_MAILBOX`, managed identity with `Mail.Send` limited by an Exchange application access policy). Retries after 1, 5, 15, 60, 240 minutes (Graph `Retry-After` honoured up to 6 h); `FAILED` after 6 attempts or on a permanent refusal; `SKIPPED` when the recipient is inactive or has no address. `manage.py purge_notifications`, nightly: read notifications after 180 days, unread after 365 days, finished deliveries after 90 days; a notification with a pending delivery is kept.
+

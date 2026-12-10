@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "fortunex.platform.audit",
     "fortunex.platform.observability",
     "fortunex.platform.approvals",
+    "fortunex.platform.notifications",
 ]
 
 MIDDLEWARE = [
@@ -122,6 +123,9 @@ SPECTACULAR_SETTINGS: dict[str, Any] = {
         "ApproverTypeEnum": "fortunex.platform.approvals.models.APPROVER_TYPE_CHOICES",
         "ApproverSourceEnum": "fortunex.platform.approvals.models.APPROVER_SOURCE_CHOICES",
         "ApprovalActionTypeEnum": "fortunex.platform.approvals.models.ACTION_TYPE_CHOICES",
+        "NotificationCategoryEnum": "fortunex.platform.notifications.models.CATEGORY_CHOICES",
+        "NotificationChannelEnum": "fortunex.platform.notifications.models.CHANNEL_CHOICES",
+        "NotificationDeliveryStatusEnum": "fortunex.platform.notifications.models.DELIVERY_STATUS_CHOICES",
     },
 }
 
@@ -159,4 +163,12 @@ FORTUNEX: dict[str, Any] = {
     "APPROVER_DIRECTORY": env.str("APPROVER_DIRECTORY", ""),
     # Steps handled per run of process_approval_deadlines.
     "APPROVAL_DEADLINE_BATCH": env.int("APPROVAL_DEADLINE_BATCH", 500),
+    # Dotted path of the e-mail sender (notifications). Empty: in-app notifications only.
+    "EMAIL_SENDER": env.str("EMAIL_SENDER", ""),
+    # Shared mailbox that notification e-mails are sent from (Graph sender).
+    "NOTIFY_MAILBOX": env.str("NOTIFY_MAILBOX", ""),
+    # Web app address used for links in e-mails.
+    "WEB_BASE_URL": env.str("WEB_BASE_URL", "http://localhost:5173"),
+    # Deliveries handled per run of dispatch_notifications.
+    "NOTIFY_DISPATCH_BATCH": env.int("NOTIFY_DISPATCH_BATCH", 200),
 }

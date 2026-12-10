@@ -14,6 +14,7 @@ only supported database (schemas, row-level security, partitioning).
 | `fortunex/platform/audit/` | append-only, partitioned, hash-chained `audit.audit_log`; automatic model auditing |
 | `fortunex/platform/observability/` | correlation ids, JSON logs, health probes |
 | `fortunex/platform/approvals/` | SOP approval engine: policies, requests, Day-N deadlines, reminders and escalation ([guide](../docs/modules/approval-engine.md)) |
+| `fortunex/platform/notifications/` | notification types, in-app inbox, e-mail preferences, e-mail outbox sent through Microsoft Graph ([guide](../docs/modules/notification-framework.md)) |
 | `fortunex/modules/` | business modules (merchandising, sourcing… from week 2) |
 
 ## How a request is secured
@@ -65,4 +66,17 @@ API docs: http://localhost:8000/api/docs/ (development settings only allow anony
 | `seed_approval_policies` | every deployment; creates missing SOP approval policies (`--reset` restores SOP values) |
 | `seal_audit_log` | every minute |
 | `process_approval_deadlines` | every 15 minutes; approval reminders and escalations (rule R41) |
-| `ensure_audit_partitions`, `verify_audit_chain` | daily |
+| `dispatch_notifications` | every minute when e-mail is on; sends due notification e-mails, retries failures |
+| `ensure_audit_partitions`, `verify_audit_chain`, `purge_notifications` | daily |
+
+### Notification e-mail settings
+
+Notifications always appear in the app. E-mail is off until `EMAIL_SENDER` is set:
+
+| Variable | Value |
+|---|---|
+| `EMAIL_SENDER` | `fortunex.platform.notifications.channels.graph.GraphEmailSender` (Azure); `fortunex.platform.notifications.channels.console.ConsoleEmailSender` writes e-mails to the log for local work; empty = in-app only |
+| `NOTIFY_MAILBOX` | shared mailbox the e-mails come from, e.g. `erp-notifications@…` (Graph sender only) |
+| `WEB_BASE_URL` | web app address used in e-mail links; must be `https://` in production |
+| `NOTIFY_DISPATCH_BATCH` | deliveries per run of `dispatch_notifications` (default 200) |
+

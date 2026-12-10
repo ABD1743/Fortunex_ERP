@@ -13,6 +13,14 @@ from fortunex.platform.tenancy.db import apply_rls_context
 from fortunex.platform.tenancy.models import Company, Location, TenantGroup
 from fortunex.shared_kernel.application.context import RequestContext, use_context
 from tests.conftest import AUDIENCE, TENANT_ID
+from tests.integration.approvals_support import (  # noqa: F401  (shared fixtures)
+    api,
+    costing_policy,
+    dhaka,
+    handler,
+    people,
+    published,
+)
 
 pytestmark = pytest.mark.postgres
 

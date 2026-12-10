@@ -2,8 +2,10 @@ import { useMsal } from "@azure/msal-react";
 import AppsIcon from "@mui/icons-material/Apps";
 import { AppBar, Avatar, Box, IconButton, ListItemText, Menu, MenuItem, Toolbar, Tooltip, Typography } from "@mui/material";
 import { useState } from "react";
+import { Link as RouterLink } from "react-router";
 
 import { tokens } from "@/design-system/theme";
+import { NotificationBell } from "@/modules/notifications/NotificationBell";
 import { useCompany } from "@/shared/hooks/companyContext";
 
 import { CompanySwitcher } from "./CompanySwitcher";
@@ -35,6 +37,7 @@ export function TopBar({ onToggleNav }: { onToggleNav: () => void }) {
         </Typography>
         <Box sx={{ flexGrow: 1 }} />
         <CompanySwitcher />
+        <NotificationBell />
         <Tooltip title={me ? `${me.display_name} (${me.email})` : "Account"}>
           <IconButton color="inherit" onClick={(e) => setAnchor(e.currentTarget)} aria-label="Account menu">
             <Avatar sx={{ width: 28, height: 28, fontSize: 12, bgcolor: tokens.brand }}>
@@ -48,6 +51,9 @@ export function TopBar({ onToggleNav }: { onToggleNav: () => void }) {
               <ListItemText primary={me.display_name} secondary={me.email} />
             </MenuItem>
           )}
+          <MenuItem component={RouterLink} to="/settings/notifications" onClick={() => setAnchor(null)}>
+            Notification settings
+          </MenuItem>
           <MenuItem onClick={() => void instance.logoutRedirect()}>Sign out</MenuItem>
         </Menu>
       </Toolbar>

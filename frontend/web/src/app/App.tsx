@@ -10,6 +10,8 @@ import { ApprovalPoliciesPage } from "@/modules/administration/ApprovalPoliciesP
 import { CompaniesPage } from "@/modules/administration/CompaniesPage";
 import { ApprovalRequestPage } from "@/modules/approvals/ApprovalRequestPage";
 import { ApprovalsPage } from "@/modules/approvals/ApprovalsPage";
+import { NotificationSettingsPage } from "@/modules/notifications/NotificationSettingsPage";
+import { NotificationsPage } from "@/modules/notifications/NotificationsPage";
 import { HomePage } from "@/modules/home/HomePage";
 import { ApiProvider } from "@/shared/api/ApiProvider";
 import { CompanyProvider } from "@/shared/hooks/CompanyProvider";
@@ -27,6 +29,8 @@ const router = createBrowserRouter([
       { index: true, element: <HomePage /> },
       { path: "approvals", element: <ApprovalsPage /> },
       { path: "approvals/:requestId", element: <ApprovalRequestPage /> },
+      { path: "notifications", element: <NotificationsPage /> },
+      { path: "settings/notifications", element: <NotificationSettingsPage /> },
       { path: "administration/companies", element: <CompaniesPage /> },
       { path: "administration/approval-policies", element: <ApprovalPoliciesPage /> },
       { path: "*", element: <Typography variant="h1">Page not found</Typography> },

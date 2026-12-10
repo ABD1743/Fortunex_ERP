@@ -10,3 +10,9 @@ SECURE_HSTS_PRELOAD = True
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SECURE_REDIRECT_EXEMPT = [r"^health/"]  # container probes call plain HTTP inside the environment
+
+# Notification e-mails carry absolute links: refuse to start with a sender but no https web address.
+if FORTUNEX["EMAIL_SENDER"] and not FORTUNEX["WEB_BASE_URL"].startswith("https://"):
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured("With EMAIL_SENDER set, WEB_BASE_URL must be the https web app address")

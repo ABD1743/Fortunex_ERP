@@ -1,0 +1,177 @@
+"""What the approval engine tells people, through the notification framework.
+
+Subscribed to the engine's own events in ``ApprovalsConfig.ready()``. Handlers run inside the
+transaction that published the event, so a rolled-back decision sends nothing.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from fortunex.platform.approvals.domain.rules import RequestStatus
+from fortunex.platform.approvals.events import (
+    ApprovalCompleted,
+    ApprovalEscalated,
+    ApprovalEvent,
+    ApprovalReminderDue,
+    ApprovalStepActivated,
+)
+from fortunex.platform.approvals.models import ApprovalRequest
+from fortunex.platform.identity.models import User
+from fortunex.platform.notifications.domain.rules import Category
+from fortunex.platform.notifications.services import Message, notify
+from fortunex.platform.notifications.types import NotificationType, register_type
+from fortunex.shared_kernel.application.events import subscribe
+
+STEP_WAITING = "approvals.step_waiting"
+REMINDER = "approvals.reminder"
+ESCALATED = "approvals.escalated"
+COMPLETED = "approvals.completed"
+
+TYPES = (
+    NotificationType(
+        STEP_WAITING,
+        Category.APPROVAL,
+        "Approval waiting for me",
+        "A document needs your approval.",
+    ),
+    NotificationType(
+        REMINDER,
+        Category.APPROVAL,
+        "Approval due",
+        "An approval waiting for you reached its deadline (SOP: approve on the day of entry).",
+    ),
+    NotificationType(
+        ESCALATED,
+        Category.APPROVAL,
+        "Approval escalated to me",
+        "An approval was not decided in time and was escalated to you.",
+        email_default=True,
+        email_mandatory=True,
+    ),
+    NotificationType(
+        COMPLETED,
+        Category.APPROVAL,
+        "My approval request decided",
+        "A document you sent for approval was approved, rejected, returned or withdrawn.",
+    ),
+)
+
+_DOC_LABELS = {
+    "SALES_CONTRACT": "Sales contract / GMPO",
+    "SALES_CONTRACT_REVISION": "Sales contract revision",
+    "BOM": "BOM",
+    "RMPO": "RMPO",
+}
+_OUTCOME = {
+    RequestStatus.APPROVED.value: "approved",
+    RequestStatus.REJECTED.value: "rejected",
+    RequestStatus.RETURNED.value: "returned for correction",
+    RequestStatus.CANCELLED.value: "withdrawn",
+}
+
+
+def doc_label(doc_type: str) -> str:
+    return _DOC_LABELS.get(doc_type, doc_type.replace("_", " ").capitalize())
+
+
+def _when(moment: datetime, request_id: UUID) -> str:
+    tz_name = ApprovalRequest.objects.filter(id=request_id).values_list("time_zone", flat=True).first()
+    local = moment.astimezone(ZoneInfo(tz_name)) if tz_name else moment
+    return local.strftime("%d %b %Y %H:%M")
+
+
+def _names(user_ids: Iterable[UUID | None]) -> str:
+    names = sorted(User.objects.filter(id__in=user_ids).values_list("display_name", flat=True))
+    return ", ".join(names) or "the approvers"
+
+
+def _common(event: ApprovalEvent) -> dict[str, Any]:
+    return {
+        "company_id": event.company_id,
+        "link": f"/approvals/{event.request_id}",
+        "subject_type": "core.approval_request",
+        "subject_id": event.request_id,
+    }
+
+
+def on_step_activated(event: ApprovalStepActivated) -> None:
+    notify(
+        Message(
+            type_code=STEP_WAITING,
+            recipient_ids=event.approver_ids,
+            title=f"Approval needed: {doc_label(event.doc_type)} {event.subject_ref}",
+            body=(
+                f"{event.step_name} is waiting for your decision. "
+                f"Due {_when(event.due_at, event.request_id)}."
+            ),
+            dedupe_key=f"approval-step:{event.step_id}:waiting",
+            **_common(event),
+        )
+    )
+
+
+def on_reminder(event: ApprovalReminderDue) -> None:
+    notify(
+        Message(
+            type_code=REMINDER,
+            recipient_ids=event.approver_ids,
+            title=f"Approval due now: {doc_label(event.doc_type)} {event.subject_ref}",
+            body=(
+                f"{event.step_name} was due {_when(event.due_at, event.request_id)}. "
+                "If it is still pending next business day it escalates to Management."
+            ),
+            dedupe_key=f"approval-step:{event.step_id}:reminder",
+            **_common(event),
+        )
+    )
+
+
+def on_escalated(event: ApprovalEscalated) -> None:
+    notify(
+        Message(
+            type_code=ESCALATED,
+            recipient_ids=event.escalated_to_ids,
+            title=f"Escalated to you: {doc_label(event.doc_type)} {event.subject_ref}",
+            body=(
+                f"{event.step_name} was due {_when(event.due_at, event.request_id)} and is still pending "
+                f"with {_names(event.original_approver_ids)}. You can now decide it."
+            ),
+            dedupe_key=f"approval-step:{event.step_id}:escalated",
+            **_common(event),
+        )
+    )
+
+
+def on_completed(event: ApprovalCompleted) -> None:
+    if event.decided_by_id is not None and event.decided_by_id == event.requested_by_id:
+        return  # the requester withdrew it themselves
+    outcome = _OUTCOME.get(event.status, event.status.lower())
+    by = f" by {_names([event.decided_by_id])}" if event.decided_by_id else ""
+    body = f"Your {doc_label(event.doc_type).lower()} {event.subject_ref} was {outcome}{by}."
+    if event.comment:
+        body += f"\n\nComment: {event.comment}"
+    notify(
+        Message(
+            type_code=COMPLETED,
+            recipient_ids=(event.requested_by_id,),
+            title=f"{doc_label(event.doc_type)} {event.subject_ref} {outcome}",
+            body=body,
+            dedupe_key=f"approval-request:{event.request_id}:completed",
+            **_common(event),
+        )
+    )
+
+
+def install() -> None:
+    """Register the types and subscribe the handlers. Idempotent."""
+    for kind in TYPES:
+        register_type(kind)
+    subscribe(ApprovalStepActivated, on_step_activated)
+    subscribe(ApprovalReminderDue, on_reminder)
+    subscribe(ApprovalEscalated, on_escalated)
+    subscribe(ApprovalCompleted, on_completed)
