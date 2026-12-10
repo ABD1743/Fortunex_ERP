@@ -113,7 +113,7 @@ Every lifecycle step needs approvals, numbers, documents and alerts. Build these
 |---|---|
 | **MER-01** Projection & confirmation (F05) | `order_basis` PROJECTION vs CONFIRMED; projection quantities are kept separate and never count as POs |
 | **MER-02** Sale Order entry (F07) | Header with selling entity, customer, end customer, brand, season, **order type FOB/CMPT chosen per order**, price term FOB/DDP, payment term, merchant, business team. Styles, then deliveries (one buyer PO / channel / destination / ex-factory date each), then packs and ratios, then colour × size breakdown. Price per piece / pack / carton / dozen (#42) |
-| Buyer PO import (#41) | **Import the existing 29-column Sales Order template** (PARTY … ORDER_TYPE, EX-FACTORY_DATE): one file creates one Sale Order with its deliveries and breakdown. Pack rows (`ASST (Pxx)`) are resolved to pieces through the pack ratio. The import repeats the template's own **Check** sheet: PDF qty, pieces, amount and difference per PO must reconcile before submit. PO 09839-00 is the regression case: 7,585 packs → 79,261 pcs, USD 336,859.25. Walmart pack-details file next; PDF reading moves to AI in P2.16 |
+| Buyer PO import (#41) | **Import the existing 29-column Sales Order template** (PARTY … ORDER_TYPE, EX-FACTORY_DATE): one file creates one Sale Order with its deliveries and breakdown. Pack rows (`ASST (Pxx)`) are resolved to pieces through the pack ratio. The import repeats the template's own **Check** sheet: PDF qty, pieces, amount and difference per PO must reconcile before submit. PO 09839-00 is the regression case: 7,585 packs → 79,261 pcs, USD 336,859.25. Walmart pack-details file next; buyer PO PDFs and other formats are read by the AI pipeline in the same sprint ([08 §9.1](08-ai-native-architecture.md#91-order-life-cycle-ai-automation-analysis)), producing a draft that passes the same Check-sheet reconciliation |
 | **MER-03** Approval (Day 1) | Policy SALE_ORDER: BH/MM of the team, Day 1, R41 escalation |
 | **RL-05** PO check (Walmart) | Compare the received PO against the approved quote/projection; differences listed before the Sale Order is submitted |
 | **MER-11** Buyer PO revision (X1) | Revise an approved Sale Order: snapshot + diff (qty, price, date, colour/size), Management approval, notice to Production and Commercial, revision number and date |
@@ -278,6 +278,8 @@ One **Shipment** record runs through the 15 SOP gates. Gates only move forward, 
 
 ### P2.16 AI, analytics, hardening — Sprint 13
 
+> **Changed by [ADR-0002](../adr/0002-ai-native-platform.md) (accepted 2026-12-10):** document automation is no longer deferred to this sprint. Each business module ships with its AI drafts (PO → Sale Order with P2.3, tech pack → style and BOM with the style and BOM work, stuffing report → shipment with Commercial). This sprint keeps the cross-cutting items: the assistant in Teams, T&A risk prediction, and promoting proven document types to autonomy level L3.
+
 - AI assistant: PO PDF → draft Sale Order (MER-02), stuffing report reading (COM-07), T&A risk prediction, Ask-the-ERP, and daily production capture from Teams (TQA-09, which BlueKaktus declined).
 - **MGT-05 Management view**: one combined view across entities, covering shipment projection, receivables, delivery and contract margin. Lakehouse + Power BI.
 - Load test at 1,000 users, penetration test, DR failover drill, final Mozart archive export into the ERP archive schema.
@@ -306,15 +308,16 @@ One **Shipment** record runs through the 15 SOP gates. Gates only move forward, 
 
 ### Sprint 1 progress
 
-Delivery order for Sprint 1, one module at a time: (1) Approval Engine → (2) Notification Framework → (3) Attachment Management → (4) Numbering System → (5) Role & Data Scope Management.
+Delivery order for Sprint 1, one module at a time: (1) Approval Engine → (2) Notification Framework → (3) Attachment & Document Intake → (4) **AI Platform Core** → (5) Numbering System → (6) Role & Data Scope Management. The AI Platform Core was added on 2026-12-10 when AI became a native platform layer ([ADR-0002](../adr/0002-ai-native-platform.md), [08](08-ai-native-architecture.md)); the ERP lead accepted the ADR the same day.
 
 | Module | Status | Covers tickets | Notes |
 |---|---|---|---|
 | **Approval Engine** | **Done** (2026-12-10) | 3, 4; approval parts of 10 and 11 | `core.business_holiday` calendar, policies with conditions, multi-step requests, maker ≠ checker, Day-N deadlines, reminder and escalation job (R41), SOP seed (11 policies), API, web inbox, record and policies pages. [Developer guide](../modules/approval-engine.md). Role-based approvers and policy editing switch on with module 5; e-mails switch on with module 2. |
 | Notification Framework | Next | 7 | Subscribes to the approval events (`ApprovalStepActivated`, `ApprovalReminderDue`, `ApprovalEscalated`, `ApprovalCompleted`) |
-| Attachment Management | Planned | 6 | |
-| Numbering System | Planned | 5 | |
-| Role & Data Scope Management | Planned | 1, 2 | Provides the `ApproverDirectory` and the permission checker the approval engine already calls |
+| Attachment & Document Intake | Planned | 6 | Adds SHA-256 de-duplication, malware scan, Graph mailbox intake and the event that starts AI classification ([08 §12](08-ai-native-architecture.md#12-impact-on-sprint-1)) |
+| **AI Platform Core** | Planned (new) | — | Reader and Gemini gateway ported from the Service Desk, prompt registry, classify/extract/verify, `ai.draft` review API, `[AI]` mixin, rules engine skeleton, Document Inbox and review mode. First document type, Buyer PO → draft Sale Order, ships with the Sale Order module |
+| Numbering System | Planned | 5 | Drafts get no number; it is drawn when a draft is accepted |
+| Role & Data Scope Management | Planned | 1, 2 | Provides the `ApproverDirectory` and the permission checker the approval engine already calls, plus the AI permissions (`ai.review.<doc_type>`, `ai.manage_automation`, …) |
 
 ---
 

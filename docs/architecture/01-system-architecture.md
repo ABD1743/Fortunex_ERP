@@ -156,6 +156,8 @@ Tenant (Group: Fortunex Group)
 
 ## 1.7 AI architecture (Gemini)
 
+> **Superseded by [08 — AI-Native Architecture](08-ai-native-architecture.md) ([ADR-0002](../adr/0002-ai-native-platform.md), accepted 2026-12-10).** AI is now a platform layer that every module is designed against, not an assistant module. The gateway, permission-aware retrieval and "AI proposes, humans dispose" principles below carry over. The section is kept for history.
+
 ```
 User (web / Teams / mobile)
    │  question + context (current screen, record id)

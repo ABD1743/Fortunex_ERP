@@ -1,0 +1,29 @@
+# ADR-0002: AI is a native platform layer of Fortunex ERP
+
+**Status:** Accepted · **Date:** 2026-12-10 · **Decided by:** the ERP lead · **Recorded by:** Chief Architect · **Supersedes:** the "AI Assistant module" in [01 §1.7](../architecture/01-system-architecture.md) and [02 §10](../architecture/02-module-hierarchy.md), and the AI-last placement in [roadmap P2.16](../architecture/07-phase2-roadmap.md)
+
+## Context
+
+1. The ERP lead set the goal: Fortunex ERP is to become an **AI-powered, progressively autonomous ERP**, not a conventional ERP with an assistant added at the end. Buyer POs, tech packs, commercial and shipment documents arrive as PDF, Excel, Word, images and e-mail attachments. Today merchandisers and commercial staff key them in by hand (Mozart, Excel recaps).
+2. The architecture so far placed AI in a module (`ai`) delivered in Sprint 13, after every business module. Business modules would then have been designed without drafts, provenance, confidence or review states, and AI would have to be retrofitted into every table, API and screen.
+3. Fortunex already owns an AI code base, `D:\Fortunex-AI`, offered as the "ERP AI Automation Engine". **The analysis ([08 §2](../architecture/08-ai-native-architecture.md#2-what-the-existing-ai-engine-is-and-what-it-gives-us)) found it is the *Fortunex AI Service Desk*:** an IT help desk in Microsoft Teams (FastAPI, SQLAlchemy, FAISS, Gemini, about 5,700 lines including tests). It does **not** extract ERP fields, classify business documents, create ERP transactions or learn business rules. It does contain production-quality building blocks: safe multi-format file reading with OCR, a quota-aware Gemini client, grounded answers with an independent confidence check, human-approved learning, prompt-injection and password-redaction rules, a notification outbox and an audit trail.
+
+## Decision
+
+1. **AI becomes a platform layer (`fortunex.platform.ai`, schema `ai`)**, alongside tenancy, identity, audit and approvals. Every business module is designed against it from its first table.
+2. **The flow for every automated document is fixed:** *Document intake → classification → extraction → business rules → AI draft → human review → SOP approval (where the SOP requires one) → ERP commit.* AI never commits a transaction and never decides an approval. The approval engine stays human-only.
+3. **Every AI-creatable transaction carries provenance** (`ai_generated`, `ai_confidence`, `ai_reviewed_by`, `ai_reviewed_at`, plus a link to the extraction run) through a shared `[AI]` column set. Field-level evidence (value, confidence, source page or cell, user correction) is kept in `ai.extraction_field`.
+4. **Confidence is never only the model's opinion.** It is the lowest of the model's independent verification score, the deterministic business-rule result and the master-data match. Thresholds are set per document type per company.
+5. **Autonomy is configured, not coded:** levels L0 (off), L1 (suggest), L2 (draft for review, the default) and L3 (auto-post within guardrails) per document type, company and action. L3 is unavailable for anything the SOP routes to approval, anything financial, and anything sent outside the company.
+6. **Rules learned from documents are proposals.** AI may propose a business rule, buyer format mapping or prompt change; a named owner approves it before it is used, as the Service Desk already does with lessons.
+7. **Reuse the Service Desk by porting, not importing.** Its file reader, Gemini client, grounding and verification patterns, redaction and approved-learning pattern are ported into `platform.ai` as Django code with tests. Its FAISS index is replaced by **pgvector** in PostgreSQL, so retrieval obeys row-level security. The Service Desk stays a separate product for IT support. It can later call ERP APIs, but ERP does not depend on it.
+8. **Model access goes through one gateway** (`platform.ai.gateway`) with a provider port. Gemini is the first provider, as in the stack. Every call is recorded (prompt version, model, tokens, cost, latency, user, company, outcome) in a partitioned `ai.invocation` log.
+
+## Consequences
+
+1. **Sprint 1 adds an "AI Platform Core" module.** It comes after Attachment Management, because extraction needs stored files, and before the first business module. Roadmap work for PO-to-Sale-Order, tech pack, commercial and shipment automation moves from Sprint 13 into the sprint of each business module.
+2. **Every module design gains an "AI automation analysis" section** answering four questions: which documents trigger automation, which fields AI fills, which rules validate them, and which approvals stay human. This is now part of the definition of ready ([08 §9](../architecture/08-ai-native-architecture.md#9-definition-of-ready-for-every-business-module)).
+3. **Every transactional API exposes draft endpoints** (`POST …/drafts/from-document`, `GET …/drafts/{id}`, `POST …/drafts/{id}/accept`), and every record form can open in review mode, showing AI values, confidence and source.
+4. **Cost and data protection become operational duties.** The gateway enforces per-company budgets, and documents go only to the configured provider under the Gemini paid-tier no-training terms. Management must accept the data-processing terms before production use ([08 §11](../architecture/08-ai-native-architecture.md#11-decisions-needed)).
+5. **Risk: wrong extractions look plausible.** Mitigations: mandatory review at L2, field-level evidence, deterministic validation, accuracy measured on a labelled set of real Fortunex buyer documents before any document type may move to L3, and an audit trail that names the AI run behind every value.
+6. **The capabilities originally listed for the engine** (ERP data entry, workflow execution, rule learning, e-mail intake) **must be built.** They are scoped in 08 and the roadmap, not assumed to exist.

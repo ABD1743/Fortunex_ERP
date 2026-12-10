@@ -135,7 +135,7 @@ Fortunex ERP
 │   ├── Contract P&L, buyer and factory performance, business-team profitability
 │   └── Power BI semantic models
 │
-├── 10. AI Assistant  [ai]
+├── 10. AI Assistant  [ai]   → now the AI platform layer used by every module; see 08-ai-native-architecture.md
 │   ├── Tech-pack import (style, colours, sizes, POMs, BOM, construction)
 │   ├── Buyer PO extraction (Walmart pack details, Infor Nexus, e-SPS, MBP) → draft Sale Order
 │   ├── Stuffing report / vendor invoice / PL extraction → commercial documents

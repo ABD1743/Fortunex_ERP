@@ -14,8 +14,10 @@
 | 5 | [05-roadmap.md](05-roadmap.md) | 30-day MVP and 6-month ERP roadmap |
 | 6 | [06-mvp-database-design.md](06-mvp-database-design.md) | Table-by-table design of the 30-day MVP database (columns, constraints, indexes, RLS, seed data) |
 | 7 | [07-phase2-roadmap.md](07-phase2-roadmap.md) | Phase-2 roadmap: what to build next, module by module, following the Fortunex Order Life Cycle (F01–F21, R01–R41) |
+| 8 | [08-ai-native-architecture.md](08-ai-native-architecture.md) | **AI as a core platform layer**: document intake → extraction → rules → AI draft → human review → approval → commit; what the existing AI engine gives us; `[AI]` provenance and `ai` schema; autonomy levels; AI automation analysis per lifecycle step |
 | M1 | [../modules/approval-engine.md](../modules/approval-engine.md) | Approval Engine developer guide: SOP approvals, Day-N deadlines, escalation, how modules submit documents |
 | ADR | [../adr/0001-replace-mozart.md](../adr/0001-replace-mozart.md) | **Fortunex ERP replaces BlueKaktus Mozart**: team-by-team cut-over, Mozart decommissioned in month 6 |
+| ADR | [../adr/0002-ai-native-platform.md](../adr/0002-ai-native-platform.md) | **AI is a native platform layer** (accepted): AI drafts, people review and approve; port the Service Desk building blocks |
 | D | [../discovery/01-business-discovery.md](../discovery/01-business-discovery.md) | **What Fortunex's own documents say**: trading model, 8 entities, order life cycle F01–F21, SOP approval matrix, timed rules, commercial gates, Mozart status, conflicts |
 
 ## The decisions that shape everything
@@ -35,5 +37,6 @@
 
 | D11 | **Fortunex ERP replaces Mozart** ([ADR-0001](../adr/0001-replace-mozart.md)), cut over by business team | Mozart is built for Indian manufacturers; the trading model, Commercial gates, DDP logistics and multi-entity USD finance need a purpose-built system |
 | D12 | **Contract P&L is the core financial object** (sale price − factory price − materials − internal reserves per Sales Contract) | Fortunex trades and does not earn commission; every report management uses is built on it |
+| D13 | **AI-native, human-approved** ([ADR-0002](../adr/0002-ai-native-platform.md)): AI is a platform layer that turns documents into drafts; rules and SOP approvals stay in control; autonomy L0–L3 per document type | Most ERP input arrives as buyer and supplier documents; designing every module for drafts, provenance and review from day one avoids retrofitting AI into every table and screen |
 
 Changes to any decision above require an ADR in `docs/adr/`.

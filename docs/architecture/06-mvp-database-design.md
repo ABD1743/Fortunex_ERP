@@ -57,6 +57,7 @@ This document is the contract the Django models implement. Any deviation is chan
 | **[SD] Soft delete** | `is_deleted bool` · `deleted_at` · `deleted_by`; unique indexes are partial `WHERE NOT is_deleted` |
 | **[X] Extension** | `ext jsonb default '{}'` — buyer-specific custom fields validated by `core.custom_field_def` |
 | **[A] Active** | `is_active bool default true` |
+| **[AI] AI provenance** | `ai_generated bool NOT NULL DEFAULT false` · `ai_confidence numeric(5,2)` · `ai_reviewed_by uuid FK adm.user` · `ai_reviewed_at timestamptz` · `ai_draft_id uuid` — on every document and master table AI may create; CHECKs and rules in [08 §8.1](08-ai-native-architecture.md#81-ai-provenance-column-set). Not on approval, audit, identity or tenancy tables. Business tables in §7.7 and §7.9 take `[AI]` when they are built |
 | **[R] Revisioned document** | `revision_no smallint default 0` · `revision_date date` · `revision_reason text` · snapshot rows in a `*_revision` table |
 
 Types: `money` = `numeric(18,4)`, `qty` = `numeric(18,4)`, `rate` = `numeric(18,8)`, `pct` = `numeric(9,6)`, `code` = `varchar(30)`, `name` = `varchar(200)`. All FKs `ON DELETE RESTRICT`. Codes upper-case and trimmed (CHECK).

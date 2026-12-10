@@ -578,6 +578,8 @@ erDiagram
 
 ### 4.7 Platform: workflow, documents, AI, audit
 
+> The `ai` schema shown here is replaced by the fuller design in [08 §8](08-ai-native-architecture.md#8-data-model): inbound documents, extraction runs and fields, drafts, recommendations, prompts, invocations and evaluation sets, plus the `[AI]` provenance columns on business records.
+
 ```mermaid
 erDiagram
     WORKFLOW_DEFINITION ||--o{ WORKFLOW_STATE : has
