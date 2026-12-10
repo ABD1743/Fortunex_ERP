@@ -9,10 +9,11 @@ only supported database (schemas, row-level security, partitioning).
 |---|---|
 | `config/` | settings per environment (`dev`, `test`, `prod`), URLs, WSGI/ASGI |
 | `fortunex/shared_kernel/` | framework-free domain primitives (UUIDv7 ids, errors), request context, base models, RLS SQL helpers, problem+json errors |
-| `fortunex/platform/tenancy/` | tenant group → companies → locations (`core` schema), RLS functions and policies |
+| `fortunex/platform/tenancy/` | tenant group → companies → locations (`core` schema), business holidays and calendars, RLS functions and policies |
 | `fortunex/platform/identity/` | users and company access (`adm`), Entra ID token validation, request-context middleware, `/api/v1/me` |
 | `fortunex/platform/audit/` | append-only, partitioned, hash-chained `audit.audit_log`; automatic model auditing |
 | `fortunex/platform/observability/` | correlation ids, JSON logs, health probes |
+| `fortunex/platform/approvals/` | SOP approval engine: policies, requests, Day-N deadlines, reminders and escalation ([guide](../docs/modules/approval-engine.md)) |
 | `fortunex/modules/` | business modules (merchandising, sourcing… from week 2) |
 
 ## How a request is secured
@@ -36,6 +37,7 @@ python -m venv .venv
 copy .env.example .env   # then edit the values
 .venv\Scripts\python manage.py migrate
 .venv\Scripts\python manage.py bootstrap_group
+.venv\Scripts\python manage.py seed_approval_policies
 .venv\Scripts\python manage.py provision_user --email you@fortunex.example --name "Your Name" --companies FX,HL,RG,IG,DTL --default FX
 .venv\Scripts\python manage.py runserver
 ```
@@ -60,5 +62,7 @@ API docs: http://localhost:8000/api/docs/ (development settings only allow anony
 | `migrate` | every deployment (pre-deploy job) |
 | `bootstrap_group` | every deployment; idempotent seed of Fortunex entities |
 | `provision_user` | grant a person access to companies |
+| `seed_approval_policies` | every deployment; creates missing SOP approval policies (`--reset` restores SOP values) |
 | `seal_audit_log` | every minute |
+| `process_approval_deadlines` | every 15 minutes; approval reminders and escalations (rule R41) |
 | `ensure_audit_partitions`, `verify_audit_chain` | daily |

@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from fortunex.platform.tenancy.models import Company, Location
+from fortunex.platform.tenancy.models import BusinessHoliday, Company, Location
 
 
 class CompanySerializer(serializers.ModelSerializer):
@@ -37,3 +37,19 @@ class LocationSerializer(serializers.ModelSerializer):
             "is_active",
         ]
         read_only_fields = fields
+
+
+class BusinessHolidaySerializer(serializers.ModelSerializer):
+    location_id = serializers.UUIDField(required=False, allow_null=True)
+
+    class Meta:
+        model = BusinessHoliday
+        fields = ["id", "location_id", "holiday_date", "name"]
+        read_only_fields = ["id"]
+        validators: list = []  # uniqueness (incl. NULL location) is reported by the view
+
+    def validate_name(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Give the holiday a name.")
+        return value

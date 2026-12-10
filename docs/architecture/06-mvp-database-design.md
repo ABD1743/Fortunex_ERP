@@ -102,9 +102,9 @@ Types: `money` = `numeric(18,4)`, `qty` = `numeric(18,4)`, `rate` = `numeric(18,
 ### core.fiscal_year / core.fiscal_period
 Per company, as v0.9: `code` (`2026-27`), dates, `status` (`OPEN`/`CLOSED`); periods 1–12 with `OPEN`/`SOFT_CLOSED`/`CLOSED`; no overlapping years (EXCLUDE with `btree_gist`).
 
-### core.business_calendar
-[B][G] · `location_id FK NULL` · `holiday_date date` · `description` · UNIQUE (group_id, COALESCE(location_id, nil), holiday_date)
-*Weekly off-days per location in `core.location.ext.weekend` (Dhaka Fri–Sat; HK/UAE Sat–Sun). Used by the approval SLA (§7.8).*
+### core.business_holiday  (business calendar) — *implemented (Sprint 1)*
+[B][G] · `location_id FK NULL` (NULL = holiday for the whole group) · `holiday_date date` · `name varchar(200)` · UNIQUE (group_id, COALESCE(location_id, nil), holiday_date)
+*Weekly off-days come from `core.location.weekend_days` (ISO weekdays: Dhaka `[5,6]` Fri–Sat; HK/UAE `[6,7]` Sat–Sun). A business day ends at `FORTUNEX.BUSINESS_DAY_END` (default 18:00) in the location's time zone. Used by the approval SLA (§7.8) and later by T&A.*
 
 ---
 
@@ -374,26 +374,50 @@ As v0.9, with these changes:
 
 ---
 
-## 7.8 Schema `core` — SOP approval engine
+## 7.8 Schema `core` — SOP approval engine — *implemented (Sprint 1)*
+
+Implements the ERP Entry SOP approvals of the Order Life Cycle (R01–R05, **R41**: MER-03, MER-05/MGT-02, AUD-01, MER-08, MGT-03, MGT-04, MER-11) as one generic engine. Business modules never write these tables directly: they call `fortunex.platform.approvals.services` and receive the final outcome through a registered **subject handler**, inside the same transaction.
+
+**Flow.** `submit` picks the policy → copies its steps into the request (later policy edits never change a running request) → activates step 1 (resolve approvers, compute `due_at` / `escalate_at`). `approve` on the last step completes the request; `reject` (final) and `return` (back to the maker for correction; a resubmission is a new request) end it at once; the maker may `cancel` while pending. A scheduled job sends the reminder at `due_at` and escalates at `escalate_at`, adding the escalation approvers to the step.
+
+**Deadlines (business days).** The submission's business day is today if it is a working day before the day end, otherwise the next working day. `due_at` = day end of (that day + `due_business_days`); `0` = the SOP "Day 1 / Day 2" rule, approve on the day of entry. `escalate_at` = day end of (due day + `escalate_after_business_days`); `1` = "if still pending next day → Management".
+
+**Rules enforced.** Maker ≠ checker (the requester is never an approver, also not through escalation) · with `require_distinct_approvers` one person cannot decide two steps of the same request · at most one pending request per document · reject and return need a comment · decisions carry the request `row_version` (stale screen → 409) · approvers are resolved once, at step activation, and stored, so "who could approve" is auditable · every approver must be active and have access to the request's company.
 
 ### core.approval_policy
 [B][G][A]
 | Column | Type | Rules |
 |---|---|---|
-| doc_type | code | `SALE_ORDER`, `ORDER_COSTING`, `FACTORY_ALLOCATION`, `SALES_CONTRACT`, `SALE_ORDER_REVISION`, `SALES_CONTRACT_REVISION`, `PARTY`, later `BOM`, `RMPO`, `CONTAINER_COSTING`, `PAYMENT` |
-| step_no | smallint | 1, 2 |
-| approver_role | code FK adm.role | e.g. `BUSINESS_HEAD` or `MERCH_MANAGER` (any of a role group) |
-| approver_scope | varchar(15) | CHECK in (`BUSINESS_TEAM`,`COMPANY`,`GROUP`) — BH/MM of the document's team |
-| condition | jsonb | e.g. `{"order_type":"CMPT"}`; empty = always |
-| due_business_days | smallint | 0 = same day (Day 1 rule); counted from submission |
-| escalate_to_role | code | default `MANAGEMENT` |
-| escalate_after_business_days | smallint | default 1 |
-| UNIQUE | | (group_id, doc_type, step_no, condition hash) |
+| code | code | UNIQUE (group_id, code), e.g. `SALE_ORDER`, `ORDER_COSTING` |
+| name | name | |
+| doc_type | code | `SALE_ORDER`, `ORDER_COSTING`, `BOM`, `RMPO`, `FACTORY_ALLOCATION`, `SALES_CONTRACT`, `SALE_ORDER_REVISION`, `SALES_CONTRACT_REVISION`, `CONTAINER_COSTING`, `PARTY`, `PAYMENT` … |
+| condition | jsonb | Matched against the request `attributes`: every key must equal (or, for a list, be one of) the value, e.g. `{"order_type":"CMPT"}`; `{}` = always |
+| priority | smallint | Highest matching active policy wins; UNIQUE (group_id, doc_type, priority) WHERE is_active |
+| calendar_location_id | FK core.location NULL | Whose weekend, holidays and time zone count (Dhaka for most approvals); NULL = Sat–Sun, group holidays, company time zone |
+| require_distinct_approvers | bool | default true |
+| description | text | |
 
-**Seed (from the ERP Entry SOP):** SALE_ORDER 1: BH/MM · ORDER_COSTING 1: BH/MM, 2: MANAGEMENT · FACTORY_ALLOCATION 1: MANAGEMENT · SALES_CONTRACT 1: MANAGEMENT · all revisions 1: MANAGEMENT · PARTY 1: COMMERCIAL_HEAD.
+### core.approval_policy_step
+[B][G] · `policy_id FK` · `step_no smallint` (1…) · `name` · `approver_type` CHECK in (`ROLE`,`USER`) · `approver_roles varchar(30)[]` (any of, e.g. `{BUSINESS_HEAD,MERCH_MANAGER}`) · `approver_scope` CHECK in (`BUSINESS_TEAM`,`COMPANY`,`GROUP`) · `approver_user_id FK NULL` · `due_business_days smallint` 0–30 · `escalate_to_roles varchar(30)[]` · `escalate_to_user_id FK NULL` · `escalate_scope` · `escalate_after_business_days smallint` 0–30 · UNIQUE (policy_id, step_no) · CHECK ROLE ⇒ roles not empty, USER ⇒ user set.
+*Role codes are those of `adm.role` (§7.5). Users holding a role are found through the `ApproverDirectory` port, which the Role & Data Scope module provides; `USER` steps work without it.*
 
-### core.approval_request / core.approval_step
-As v0.9 plus: `approval_step.due_at timestamptz` · `reminded_at` · `escalated_at` · `escalated_to_user_id`. Maker ≠ approver is enforced in the domain and by CHECK through `requested_by`. A Celery beat job evaluates due steps every 15 minutes against `core.business_calendar`.
+### core.approval_request
+[B][C] · `policy_id FK` · `policy_code` (snapshot) · `doc_type` · `subject_type varchar(60)` (registered, e.g. `mer.sale_order`) · `subject_id uuid` · `subject_ref varchar(60)` (document number) · `subject_title varchar(300)` · `subject_path varchar(300)` (web route of the document) · `attributes jsonb` (business_team_id, order_type, amount … used by conditions and approver scope) · `status` CHECK in (`PENDING`,`APPROVED`,`REJECTED`,`RETURNED`,`CANCELLED`) · `current_step_no` · `requested_by FK adm.user` · `requested_at` · `completed_at` · `time_zone` (calendar snapshot)
+UNIQUE (subject_type, subject_id) WHERE status = 'PENDING' · INDEX (company_id, status, requested_at DESC) · INDEX (requested_by, status) · CHECK completed_at set ⇔ status ≠ PENDING.
+
+### core.approval_step
+[B][C] · `request_id FK` · `step_no` · `name` · approver/escalation definition copied from the policy step · `status` CHECK in (`WAITING`,`PENDING`,`APPROVED`,`REJECTED`,`RETURNED`,`CANCELLED`) · `activated_at` · `due_at` · `escalate_at` · `reminded_at` · `escalated_at` · `decided_by FK NULL` · `decided_at` · `decision_comment`
+UNIQUE (request_id, step_no) · INDEX (status, due_at) and (status, escalate_at) for the deadline job.
+
+### core.approval_step_approver
+[B][C] · `step_id FK` · `user_id FK` · `source` CHECK in (`ASSIGNED`,`ESCALATION`) · UNIQUE (step_id, user_id) · INDEX (user_id, step_id) — "waiting for me".
+
+### core.approval_action  (timeline, append-only)
+[B][C] · `request_id FK` · `step_id FK NULL` · `action` CHECK in (`SUBMITTED`,`APPROVED`,`REJECTED`,`RETURNED`,`CANCELLED`,`REMINDED`,`ESCALATED`,`ESCALATION_FAILED`) · `actor_id FK NULL` (NULL = system job) · `comment` · `occurred_at`. UPDATE and DELETE are refused by trigger.
+
+**Deadline job:** `manage.py process_approval_deadlines`, Container Apps job every 15 minutes (owner role, one transaction per step, `SKIP LOCKED`). **Events** (in-process, published inside the transaction for the notification outbox): `ApprovalStepActivated`, `ApprovalReminderDue`, `ApprovalEscalated`, `ApprovalCompleted`.
+
+**Seed (from the ERP Entry SOP, `manage.py seed_approval_policies`):** SALE_ORDER 1: BH/MM (team) · ORDER_COSTING 1: BH/MM, 2: MANAGEMENT · BOM 1: INTERNAL_AUDIT, 2: BH/MM · RMPO 1: BH/MM · FACTORY_ALLOCATION 1: MANAGEMENT · SALES_CONTRACT (GMPO) 1: MANAGEMENT · SALE_ORDER_REVISION / SALES_CONTRACT_REVISION 1: MANAGEMENT · CONTAINER_COSTING 1: COMMERCIAL_HEAD (HOD), 2: MANAGEMENT · PARTY 1: COMMERCIAL_HEAD · PAYMENT 1: ACCOUNTS_HEAD, 2: MANAGEMENT. All due Day 0 (approve on the day of entry), escalate to MANAGEMENT after 1 business day; MANAGEMENT steps escalate to nobody.
 
 ---
 
@@ -578,7 +602,7 @@ erDiagram
 | order_delivery | `(company_id, ex_factory_date) WHERE status IN ('OPEN','PARTIAL')`; `(buyer_po_no)` | shipment plan, PO search |
 | sales_contract | `(group_id, sc_no)`; `(factory_id, status)`; `(customer_id, status)` | SC lookups |
 | sc_line | `(order_delivery_id)`; `(sale_order_style_id)` | allocation check |
-| approval_step | `(approver_user_id, decision, due_at)` | "my approvals", escalation job |
+| approval_step_approver / approval_step | `(user_id, step_id)`; `(status, due_at)`, `(status, escalate_at)` | "waiting for me", deadline job |
 | ta_task | `(company_id, status, COALESCE(revised_date, planned_date))` | delay report |
 
 * **Partitions:** audit log monthly, outbox daily; `order_line_breakdown` and `order_pack_ratio` are unpartitioned until 50M rows (≈ 10M pcs/yr gives ~1–2M breakdown rows/yr).

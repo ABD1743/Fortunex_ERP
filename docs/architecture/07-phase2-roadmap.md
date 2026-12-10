@@ -304,6 +304,18 @@ One **Shipment** record runs through the 15 SOP gates. Gates only move forward, 
 | 12 | First deployment to Azure dev, then staging; deploy workflow with migrate job | DevOps |
 | 13 | Master-data migration dry run; duplicate report to Commercial | Data migration |
 
+### Sprint 1 progress
+
+Delivery order for Sprint 1, one module at a time: (1) Approval Engine → (2) Notification Framework → (3) Attachment Management → (4) Numbering System → (5) Role & Data Scope Management.
+
+| Module | Status | Covers tickets | Notes |
+|---|---|---|---|
+| **Approval Engine** | **Done** (2026-12-10) | 3, 4; approval parts of 10 and 11 | `core.business_holiday` calendar, policies with conditions, multi-step requests, maker ≠ checker, Day-N deadlines, reminder and escalation job (R41), SOP seed (11 policies), API, web inbox, record and policies pages. [Developer guide](../modules/approval-engine.md). Role-based approvers and policy editing switch on with module 5; e-mails switch on with module 2. |
+| Notification Framework | Next | 7 | Subscribes to the approval events (`ApprovalStepActivated`, `ApprovalReminderDue`, `ApprovalEscalated`, `ApprovalCompleted`) |
+| Attachment Management | Planned | 6 | |
+| Numbering System | Planned | 5 | |
+| Role & Data Scope Management | Planned | 1, 2 | Provides the `ApproverDirectory` and the permission checker the approval engine already calls |
+
 ---
 
 ## 6. Decisions needed, and when

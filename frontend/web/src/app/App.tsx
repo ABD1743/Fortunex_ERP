@@ -6,7 +6,10 @@ import { createBrowserRouter, RouterProvider } from "react-router";
 
 import { theme } from "@/design-system/theme";
 import { AppShell } from "@/layout/AppShell";
+import { ApprovalPoliciesPage } from "@/modules/administration/ApprovalPoliciesPage";
 import { CompaniesPage } from "@/modules/administration/CompaniesPage";
+import { ApprovalRequestPage } from "@/modules/approvals/ApprovalRequestPage";
+import { ApprovalsPage } from "@/modules/approvals/ApprovalsPage";
 import { HomePage } from "@/modules/home/HomePage";
 import { ApiProvider } from "@/shared/api/ApiProvider";
 import { CompanyProvider } from "@/shared/hooks/CompanyProvider";
@@ -22,7 +25,10 @@ const router = createBrowserRouter([
     element: <AppShell />,
     children: [
       { index: true, element: <HomePage /> },
+      { path: "approvals", element: <ApprovalsPage /> },
+      { path: "approvals/:requestId", element: <ApprovalRequestPage /> },
       { path: "administration/companies", element: <CompaniesPage /> },
+      { path: "administration/approval-policies", element: <ApprovalPoliciesPage /> },
       { path: "*", element: <Typography variant="h1">Page not found</Typography> },
     ],
   },

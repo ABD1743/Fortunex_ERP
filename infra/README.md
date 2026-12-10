@@ -2,7 +2,7 @@
 
 | Path | What |
 |---|---|
-| `bicep/main.bicep` | one environment: VNet, private PostgreSQL 17, Key Vault, Container Registry, managed identity, Container Apps (API + migrate / audit-seal / maintenance jobs), Static Web App with linked API backend, Log Analytics + Application Insights |
+| `bicep/main.bicep` | one environment: VNet, private PostgreSQL 17, Key Vault, Container Registry, managed identity, Container Apps (API + migrate / audit-seal / approval-deadlines / maintenance jobs), Static Web App with linked API backend, Log Analytics + Application Insights |
 | `bicep/envs/*.bicepparam` | per-environment parameters; secrets are read from pipeline environment variables |
 | `docker/docker-compose.yml` | local PostgreSQL |
 

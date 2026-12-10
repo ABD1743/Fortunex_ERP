@@ -1,5 +1,7 @@
 import ApartmentOutlined from "@mui/icons-material/ApartmentOutlined";
+import FactCheckOutlined from "@mui/icons-material/FactCheckOutlined";
 import HomeOutlined from "@mui/icons-material/HomeOutlined";
+import RuleOutlined from "@mui/icons-material/RuleOutlined";
 import type { ReactElement } from "react";
 
 /**
@@ -15,10 +17,17 @@ export interface NavItem {
 
 export const navItems: NavItem[] = [
   { path: "/", label: "Home", icon: <HomeOutlined fontSize="small" />, group: "Workspace" },
+  { path: "/approvals", label: "Approvals", icon: <FactCheckOutlined fontSize="small" />, group: "Workspace" },
   {
     path: "/administration/companies",
     label: "Companies",
     icon: <ApartmentOutlined fontSize="small" />,
+    group: "Administration",
+  },
+  {
+    path: "/administration/approval-policies",
+    label: "Approval policies",
+    icon: <RuleOutlined fontSize="small" />,
     group: "Administration",
   },
 ];

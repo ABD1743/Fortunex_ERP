@@ -6,9 +6,11 @@ become foreign keys to core.country / core.currency when the reference-data tabl
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from django.db import models
-from django.db.models import Q
-from django.db.models.functions import Upper
+from django.db.models import Q, Value
+from django.db.models.functions import Coalesce, Upper
 
 from fortunex.shared_kernel.infrastructure.models import (
     BaseModel,
@@ -18,6 +20,7 @@ from fortunex.shared_kernel.infrastructure.models import (
 )
 
 CODE_PATTERN = r"^[A-Z0-9][A-Z0-9_-]{0,29}$"
+NIL_UUID = UUID(int=0)
 
 
 class TenantGroup(BaseModel):
@@ -112,3 +115,39 @@ class Location(CompanyScopedModel):
 
     def __str__(self) -> str:
         return f"{self.code} — {self.name}"
+
+
+class BusinessHoliday(GroupScopedModel):
+    """A non-working day for the whole group (``location`` NULL) or for one office.
+
+    Weekly off-days are not stored here: they come from ``Location.weekend_days``. Together they
+    form the business calendar used for SOP deadlines (database design §7.3).
+    """
+
+    location = models.ForeignKey(
+        Location,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="holidays",
+        db_column="location_id",
+    )
+    holiday_date = models.DateField()
+    name = models.CharField(max_length=200)
+
+    class Meta:
+        db_table = schema_table("core", "business_holiday")
+        constraints = [
+            models.UniqueConstraint(
+                "group",
+                Coalesce("location", Value(NIL_UUID, output_field=models.UUIDField())),
+                "holiday_date",
+                name="business_holiday_scope_date_uq",
+            ),
+            models.CheckConstraint(condition=~Q(name=""), name="business_holiday_name_not_blank"),
+        ]
+        indexes = [models.Index(fields=["group", "holiday_date"], name="business_holiday_date_ix")]
+        ordering = ["holiday_date"]
+
+    def __str__(self) -> str:
+        return f"{self.holiday_date} {self.name}"

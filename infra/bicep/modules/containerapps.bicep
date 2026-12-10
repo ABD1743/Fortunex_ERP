@@ -1,4 +1,5 @@
-// Container Apps environment, the API app and its jobs (migrations, audit sealing, partitions).
+// Container Apps environment, the API app and its jobs (migrations, audit sealing, approval
+// deadlines, partitions).
 param prefix string
 param location string
 param tags object
@@ -136,7 +137,7 @@ resource migrateJob 'Microsoft.App/jobs@2024-03-01' = {
           resources: { cpu: json('0.5'), memory: '1Gi' }
           command: ['/bin/sh', '-c']
           args: [
-            'python manage.py bootstrap_db_roles && python manage.py migrate --noinput && python manage.py bootstrap_db_roles && python manage.py ensure_audit_partitions && python manage.py bootstrap_group'
+            'python manage.py bootstrap_db_roles && python manage.py migrate --noinput && python manage.py bootstrap_db_roles && python manage.py ensure_audit_partitions && python manage.py bootstrap_group && python manage.py seed_approval_policies'
           ]
           env: concat(ownerEnv, [{ name: 'DB_APP_PASSWORD', secretRef: 'db-app-password' }])
         }
@@ -168,6 +169,37 @@ resource sealJob 'Microsoft.App/jobs@2024-03-01' = {
           image: apiImage
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
           command: ['python', 'manage.py', 'seal_audit_log']
+          env: ownerEnv
+        }
+      ]
+    }
+  }
+}
+
+// SOP approval deadlines (rule R41): reminder at the deadline, escalation the next business day.
+resource approvalDeadlineJob 'Microsoft.App/jobs@2024-03-01' = {
+  name: 'caj-${prefix}-approval-deadlines'
+  location: location
+  tags: tags
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identityId}': {} } }
+  properties: {
+    environmentId: environment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      triggerType: 'Schedule'
+      replicaTimeout: 600
+      replicaRetryLimit: 1
+      scheduleTriggerConfig: { cronExpression: '*/15 * * * *', parallelism: 1, replicaCompletionCount: 1 }
+      registries: registries
+      secrets: jobSecrets
+    }
+    template: {
+      containers: [
+        {
+          name: 'approval-deadlines'
+          image: apiImage
+          resources: { cpu: json('0.25'), memory: '0.5Gi' }
+          command: ['python', 'manage.py', 'process_approval_deadlines']
           env: ownerEnv
         }
       ]

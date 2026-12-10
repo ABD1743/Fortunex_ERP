@@ -30,6 +30,7 @@ INSTALLED_APPS = [
     "fortunex.platform.identity",
     "fortunex.platform.audit",
     "fortunex.platform.observability",
+    "fortunex.platform.approvals",
 ]
 
 MIDDLEWARE = [
@@ -114,6 +115,14 @@ SPECTACULAR_SETTINGS: dict[str, Any] = {
     "SERVE_PERMISSIONS": ["rest_framework.permissions.IsAuthenticated"],
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": r"/api/v[0-9]+",
+    "ENUM_NAME_OVERRIDES": {
+        "ApprovalRequestStatusEnum": "fortunex.platform.approvals.models.REQUEST_STATUS_CHOICES",
+        "ApprovalStepStatusEnum": "fortunex.platform.approvals.models.STEP_STATUS_CHOICES",
+        "ApproverScopeEnum": "fortunex.platform.approvals.models.APPROVER_SCOPE_CHOICES",
+        "ApproverTypeEnum": "fortunex.platform.approvals.models.APPROVER_TYPE_CHOICES",
+        "ApproverSourceEnum": "fortunex.platform.approvals.models.APPROVER_SOURCE_CHOICES",
+        "ApprovalActionTypeEnum": "fortunex.platform.approvals.models.ACTION_TYPE_CHOICES",
+    },
 }
 
 # --- Logging (JSON to stdout; collected by Azure Monitor) -----------------------------------------
@@ -143,4 +152,11 @@ FORTUNEX: dict[str, Any] = {
     "AUDIT_PARTITIONS_AHEAD": env.int("AUDIT_PARTITIONS_AHEAD", 3),
     # Header the web/mobile clients send to choose the active selling entity.
     "COMPANY_HEADER": "HTTP_X_COMPANY_ID",
+    # Local time at which a business day ends; SOP deadlines ("Day 1") fall due then.
+    "BUSINESS_DAY_END": env.str("BUSINESS_DAY_END", "18:00"),
+    # Dotted path of the ApproverDirectory that finds users by role (Role & Data Scope module).
+    # Empty: only approval steps assigned to a named user can be resolved.
+    "APPROVER_DIRECTORY": env.str("APPROVER_DIRECTORY", ""),
+    # Steps handled per run of process_approval_deadlines.
+    "APPROVAL_DEADLINE_BATCH": env.int("APPROVAL_DEADLINE_BATCH", 500),
 }
