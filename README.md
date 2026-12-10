@@ -12,4 +12,4 @@ commercial & logistics, quality, finance, HR, reporting and AI. Replaces BlueKak
 | [infra/](infra/README.md) | Azure Bicep, local Docker |
 | `.github/workflows/` | CI: lint, types, module boundaries, tests, OpenAPI, image build, Bicep compile |
 
-Roadmap and current scope: [docs/architecture/05-roadmap.md](docs/architecture/05-roadmap.md).
+Roadmap and current scope: [docs/architecture/05-roadmap.md](docs/architecture/05-roadmap.md). What to build next, step by step through the Order Life Cycle: [docs/architecture/07-phase2-roadmap.md](docs/architecture/07-phase2-roadmap.md).

@@ -13,6 +13,7 @@
 | 4 | [04-folder-structure.md](04-folder-structure.md) | Monorepo layout for backend, web, mobile, infra |
 | 5 | [05-roadmap.md](05-roadmap.md) | 30-day MVP and 6-month ERP roadmap |
 | 6 | [06-mvp-database-design.md](06-mvp-database-design.md) | Table-by-table design of the 30-day MVP database (columns, constraints, indexes, RLS, seed data) |
+| 7 | [07-phase2-roadmap.md](07-phase2-roadmap.md) | Phase-2 roadmap: what to build next, module by module, following the Fortunex Order Life Cycle (F01–F21, R01–R41) |
 | ADR | [../adr/0001-replace-mozart.md](../adr/0001-replace-mozart.md) | **Fortunex ERP replaces BlueKaktus Mozart**: team-by-team cut-over, Mozart decommissioned in month 6 |
 | D | [../discovery/01-business-discovery.md](../discovery/01-business-discovery.md) | **What Fortunex's own documents say**: trading model, 8 entities, order life cycle F01–F21, SOP approval matrix, timed rules, commercial gates, Mozart status, conflicts |
 
