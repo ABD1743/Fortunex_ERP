@@ -1,0 +1,62 @@
+import { InteractionType, type PublicClientApplication } from "@azure/msal-browser";
+import { MsalAuthenticationTemplate, MsalProvider } from "@azure/msal-react";
+import { CircularProgress, CssBaseline, Stack, ThemeProvider, Typography } from "@mui/material";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createBrowserRouter, RouterProvider } from "react-router";
+
+import { theme } from "@/design-system/theme";
+import { AppShell } from "@/layout/AppShell";
+import { CompaniesPage } from "@/modules/administration/CompaniesPage";
+import { HomePage } from "@/modules/home/HomePage";
+import { ApiProvider } from "@/shared/api/ApiProvider";
+import { CompanyProvider } from "@/shared/hooks/CompanyProvider";
+
+import type { AppConfig } from "./config";
+
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } },
+});
+
+const router = createBrowserRouter([
+  {
+    element: <AppShell />,
+    children: [
+      { index: true, element: <HomePage /> },
+      { path: "administration/companies", element: <CompaniesPage /> },
+      { path: "*", element: <Typography variant="h1">Page not found</Typography> },
+    ],
+  },
+]);
+
+function Centered({ text }: { text: string }) {
+  return (
+    <Stack alignItems="center" justifyContent="center" spacing={2} sx={{ height: "100vh" }}>
+      <CircularProgress size={28} />
+      <Typography color="text.secondary">{text}</Typography>
+    </Stack>
+  );
+}
+
+export function App({ msal, config }: { msal: PublicClientApplication; config: AppConfig }) {
+  return (
+    <MsalProvider instance={msal}>
+      <ThemeProvider theme={theme}>
+        <CssBaseline />
+        <MsalAuthenticationTemplate
+          interactionType={InteractionType.Redirect}
+          authenticationRequest={{ scopes: [config.apiScope] }}
+          loadingComponent={() => <Centered text="Signing you in…" />}
+          errorComponent={({ error }) => <Centered text={`Sign-in failed: ${error?.errorMessage ?? "unknown error"}`} />}
+        >
+          <QueryClientProvider client={queryClient}>
+            <ApiProvider config={config}>
+              <CompanyProvider>
+                <RouterProvider router={router} />
+              </CompanyProvider>
+            </ApiProvider>
+          </QueryClientProvider>
+        </MsalAuthenticationTemplate>
+      </ThemeProvider>
+    </MsalProvider>
+  );
+}

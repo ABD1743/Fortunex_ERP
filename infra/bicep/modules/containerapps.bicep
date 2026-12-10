@@ -1,0 +1,211 @@
+// Container Apps environment, the API app and its jobs (migrations, audit sealing, partitions).
+param prefix string
+param location string
+param tags object
+param isProd bool
+param infrastructureSubnetId string
+param logAnalyticsCustomerId string
+@secure()
+param logAnalyticsSharedKey string
+param appInsightsConnectionString string
+param identityId string
+param identityClientId string
+param registryServer string
+param keyVaultUri string
+param apiImage string
+param dbHost string
+param dbName string
+param dbAdminLogin string
+param entraTenantId string
+param entraApiAudiences string
+
+var apiName = 'ca-${prefix}-api'
+
+resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
+  name: 'cae-${prefix}'
+  location: location
+  tags: tags
+  properties: {
+    vnetConfiguration: { infrastructureSubnetId: infrastructureSubnetId, internal: false }
+    appLogsConfiguration: {
+      destination: 'log-analytics'
+      logAnalyticsConfiguration: { customerId: logAnalyticsCustomerId, sharedKey: logAnalyticsSharedKey }
+    }
+    zoneRedundant: isProd
+    workloadProfiles: [{ name: 'Consumption', workloadProfileType: 'Consumption' }]
+  }
+}
+
+var apiHost = '${apiName}.${environment.properties.defaultDomain}'
+
+// Key Vault references resolved by the managed identity at revision start.
+var apiSecrets = map(['django-secret-key', 'db-app-password'], n => { name: n, keyVaultUrl: '${keyVaultUri}secrets/${n}', identity: identityId })
+var jobSecrets = map(['django-secret-key', 'db-admin-password', 'db-app-password'], n => { name: n, keyVaultUrl: '${keyVaultUri}secrets/${n}', identity: identityId })
+
+var commonEnv = [
+  { name: 'DJANGO_SETTINGS_MODULE', value: 'config.settings.prod' }
+  { name: 'DJANGO_SECRET_KEY', secretRef: 'django-secret-key' }
+  { name: 'DJANGO_ALLOWED_HOSTS', value: apiHost }
+  { name: 'DB_HOST', value: dbHost }
+  { name: 'DB_NAME', value: dbName }
+  { name: 'DB_SSLMODE', value: 'require' }
+  { name: 'ENTRA_TENANT_ID', value: entraTenantId }
+  { name: 'ENTRA_API_AUDIENCES', value: entraApiAudiences }
+  { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
+  { name: 'AZURE_CLIENT_ID', value: identityClientId }
+]
+
+var ownerEnv = concat(commonEnv, [
+  { name: 'DB_USER', value: dbAdminLogin }
+  { name: 'DB_PASSWORD', secretRef: 'db-admin-password' }
+  { name: 'DB_APPLICATION_NAME', value: 'fortunex-jobs' }
+])
+
+var registries = [{ server: registryServer, identity: identityId }]
+
+resource api 'Microsoft.App/containerApps@2024-03-01' = {
+  name: apiName
+  location: location
+  tags: tags
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identityId}': {} } }
+  properties: {
+    environmentId: environment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      activeRevisionsMode: 'Single'
+      ingress: { external: true, targetPort: 8000, transport: 'auto', allowInsecure: false }
+      registries: registries
+      secrets: apiSecrets
+    }
+    template: {
+      containers: [
+        {
+          name: 'api'
+          image: apiImage
+          resources: { cpu: json('1.0'), memory: '2Gi' }
+          env: concat(commonEnv, [
+            { name: 'DB_USER', value: 'fx_app' }
+            { name: 'DB_PASSWORD', secretRef: 'db-app-password' }
+          ])
+          probes: [
+            // Host header set explicitly: probes otherwise use the pod IP, which ALLOWED_HOSTS rejects.
+            {
+              type: 'Liveness'
+              httpGet: { path: '/health/live', port: 8000, httpHeaders: [{ name: 'Host', value: apiHost }] }
+              periodSeconds: 15
+            }
+            {
+              type: 'Readiness'
+              httpGet: { path: '/health/ready', port: 8000, httpHeaders: [{ name: 'Host', value: apiHost }] }
+              periodSeconds: 10
+            }
+          ]
+        }
+      ]
+      scale: {
+        minReplicas: isProd ? 2 : 1
+        maxReplicas: isProd ? 10 : 3
+        rules: [{ name: 'http', http: { metadata: { concurrentRequests: '50' } } }]
+      }
+    }
+  }
+}
+
+// Pre-deploy job: roles, migrations, grants for new tables, partitions, tenancy seed. Idempotent.
+resource migrateJob 'Microsoft.App/jobs@2024-03-01' = {
+  name: 'caj-${prefix}-migrate'
+  location: location
+  tags: tags
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identityId}': {} } }
+  properties: {
+    environmentId: environment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      triggerType: 'Manual'
+      replicaTimeout: 1800
+      replicaRetryLimit: 0
+      manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 }
+      registries: registries
+      secrets: jobSecrets
+    }
+    template: {
+      containers: [
+        {
+          name: 'migrate'
+          image: apiImage
+          resources: { cpu: json('0.5'), memory: '1Gi' }
+          command: ['/bin/sh', '-c']
+          args: [
+            'python manage.py bootstrap_db_roles && python manage.py migrate --noinput && python manage.py bootstrap_db_roles && python manage.py ensure_audit_partitions && python manage.py bootstrap_group'
+          ]
+          env: concat(ownerEnv, [{ name: 'DB_APP_PASSWORD', secretRef: 'db-app-password' }])
+        }
+      ]
+    }
+  }
+}
+
+resource sealJob 'Microsoft.App/jobs@2024-03-01' = {
+  name: 'caj-${prefix}-audit-seal'
+  location: location
+  tags: tags
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identityId}': {} } }
+  properties: {
+    environmentId: environment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      triggerType: 'Schedule'
+      replicaTimeout: 300
+      replicaRetryLimit: 1
+      scheduleTriggerConfig: { cronExpression: '* * * * *', parallelism: 1, replicaCompletionCount: 1 }
+      registries: registries
+      secrets: jobSecrets
+    }
+    template: {
+      containers: [
+        {
+          name: 'seal'
+          image: apiImage
+          resources: { cpu: json('0.25'), memory: '0.5Gi' }
+          command: ['python', 'manage.py', 'seal_audit_log']
+          env: ownerEnv
+        }
+      ]
+    }
+  }
+}
+
+resource partitionJob 'Microsoft.App/jobs@2024-03-01' = {
+  name: 'caj-${prefix}-audit-maint'
+  location: location
+  tags: tags
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identityId}': {} } }
+  properties: {
+    environmentId: environment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      triggerType: 'Schedule'
+      replicaTimeout: 900
+      replicaRetryLimit: 1
+      scheduleTriggerConfig: { cronExpression: '15 1 * * *', parallelism: 1, replicaCompletionCount: 1 }
+      registries: registries
+      secrets: jobSecrets
+    }
+    template: {
+      containers: [
+        {
+          name: 'maint'
+          image: apiImage
+          resources: { cpu: json('0.25'), memory: '0.5Gi' }
+          command: ['/bin/sh', '-c']
+          args: ['python manage.py ensure_audit_partitions && python manage.py verify_audit_chain']
+          env: ownerEnv
+        }
+      ]
+    }
+  }
+}
+
+output apiUrl string = 'https://${apiHost}'
+output apiResourceId string = api.id
+output migrateJobName string = migrateJob.name

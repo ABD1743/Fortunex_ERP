@@ -1,0 +1,19 @@
+# Local development database. Usage (from repo root):
+#   docker compose -f infra/docker/docker-compose.yml up -d
+# Then in backend/.env: DB_USER=fx_migrator DB_PASSWORD=fx_local_only DB_SSLMODE=disable
+name: fortunex-erp
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: fortunex
+      POSTGRES_USER: fx_migrator
+      POSTGRES_PASSWORD: fx_local_only   # local container only, never reused elsewhere
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fx_migrator -d fortunex"]
+      interval: 5s
+      retries: 20
+volumes:
+  pgdata:

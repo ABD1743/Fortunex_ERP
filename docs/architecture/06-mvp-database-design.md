@@ -1,0 +1,614 @@
+# 7. MVP Database Design (30-Day Scope)
+
+**Status:** Draft for business review · **Version:** 1.0 · 2026-12-09
+**Basis:** [Business Discovery](../discovery/01-business-discovery.md) · [ADR-0001 Replace Mozart](../adr/0001-replace-mozart.md)
+
+**MVP scope (the order spine Mozart handles today for Merchandising):**
+- Platform, Administration and Masters (party with stable codes, structured payment terms, colours, sizes, buyer seasons, HS codes)
+- Style
+- **Sale Order** (FOB/CMPT, FOB/DDP/LDP, deliveries, channels, packs, colour × size)
+- **Order Costing** (2-step approval, internal expenses, margin)
+- **Factory allocation → Sales Contract / GMPO** (multi-style, Rev n + date)
+- **CBD**
+- SOP approval engine with Day-N escalation
+- Buyer-wise T&A
+- Contract summary reporting
+- Migration from Mozart / Excel
+
+**Next increments (schemas exist, tables designed in their month):** CMPT BOM/RMPO and PD/sampling (M2–M3), Commercial & Logistics with shipment gates and Quality (M2), Finance (M4), HR (M5). Changes from v0.9: commission removed; buyer order → sale order; factory PO → sales contract; entities = HK/UAE/US companies; Quality moved to month 2.
+
+This document is the contract the Django models implement. Any deviation is changed here in the same pull request.
+
+---
+
+## 7.1 Design decisions
+
+| # | Question | Decision | Evidence / reason |
+|---|---|---|---|
+| M1 | Masters per company or group? | **Party, item, colour, size, season, payment term, HS code are group-level.** `core.party_company` says which selling entities trade with a party | The same buyers and factories are served by Fortunex HK, Hopelink, Innovative… (contract summary) |
+| M2 | Party identity | Every party has a **stable short code** (2–8 chars: `WAL`, `WMCA`, `AERO`, `SIM`, `GRGL`). It is used inside SC numbers and never reused | SC numbers `FL-WAL-SSL-26110` embed buyer and factory codes |
+| M3 | Party activation | New parties start `PENDING_APPROVAL` and become `ACTIVE` only after approval; a de-duplication check runs on name + country | Business rule `party_default_active = false`; Walmart ×4, YKK ×3 duplicates in Mozart |
+| M4 | Customer vs end customer | `sale_order.customer_id` = who we invoice (e.g. Catalyst Creative Group). `end_customer_id` = the retailer behind it (e.g. Walmart, Kohl's). `brand_id` = the label | Catalyst buys for Walmart brands; freight sheet shows Catalyst → Kohl's |
+| M5 | Order type and price term | `order_type` ∈ {FOB, CMPT} per Sale Order (chosen by the merchant, not per buyer). `price_term` ∈ {FOB, DDP, LDP, FCA} | Business rule `buying_house_flow`; lifecycle MER-02 |
+| M6 | Buyer PO granularity | Buyer PO number lives on the **delivery** (one Sale Order can hold many buyer POs; one delivery = one PO / channel / destination / date) | Walmart and Aeropostale POs per DC/channel; contract summary lists several POs per style |
+| M7 | Packs | Pack blocks and size ratios are stored (`order_pack`, `order_pack_ratio`). The colour × size breakdown is **derived** from packs when packs exist, entered directly otherwise | Fortunex's pack-details tools (IS / store REPL / ECOM) |
+| M8 | Price basis | Sale price can be per piece, pack, carton or dozen (`price_basis`); value is always computed to a per-piece equivalent for reporting | Register #42 carton/pack-wise price |
+| M9 | Margin | **Order costing** holds the sale price, factory price (FOB or CMPT rate), material cost (CMPT) and **internal expenses** (freight, duty, tariff, finance, commercial reserves). Margin = sale − factory − materials − internal expenses. The **CBD** snapshots these per SC for Commercial | Lifecycle MER-04, COM-02, COM-04 |
+| M10 | Sales Contract shape | One SC = one selling entity + one factory + one buyer, many styles (20–30). Lines at **delivery** level (style × delivery/PO) with factory price. Projection SCs allowed (lines on style without delivery, mapped later with balance qty) | Register #35; contract summary |
+| M11 | SC numbering | Master SC no. `{entity prefix}-{buyer code}-{factory code}-{YY}{serial}`. The serial is **group-wide per calendar year** (2601, 2602… shared by all entities, as in the SC SL register). Revisions keep the number and add `Rev n` + date | SC SL 2026 register; banks reject an SC without Rev + date |
+| M12 | Approvals | Approval **policies** encode the SOP matrix: fixed approver roles per document, scoped to the business team; due on the business day (Day 1 / Day 2); reminder at due time; escalation to Management the next business day; no value limits; maker ≠ checker | ERP Entry SOP, rule R41 |
+| M13 | Business team | `core.business_team` (Team Vandana, Amit, Rani…) is a first-class dimension on style, sale order and SC, and a data scope | Organisation; buyer → team map |
+| M14 | Payment terms | Structured: term type, advance %, days and **base event** (invoice, BL, ROG, delivery, documents). The original text is kept as `label` | 38 free-text terms in `payment terms.xlsx` |
+| M15 | Seasons | Group-level, optionally buyer-specific (`S1-26`, `C3A-25`, `HO25`, `FYE2028`) | Quick-setup masters |
+| M16 | Migration traceability | Every migrated row links to `core.external_ref` (source system + source id + batch) | ADR-0001 consequence 2 |
+| M17 | Numbers & money | UUIDv7 keys; money `numeric(18,4)` + currency; USD is the functional currency of all selling entities (configurable per company) | Group COA entity profiles |
+| M18 | Deletion | Soft delete on masters and drafts; approved documents are only cancelled or revised | Audit requirement |
+
+---
+
+## 7.2 Standard column sets
+
+| Tag | Columns |
+|---|---|
+| **[B] Base** | `id uuid PK` (UUIDv7) · `created_at timestamptz` · `created_by uuid FK adm.user` · `updated_at` · `updated_by` · `row_version int` (optimistic lock) |
+| **[G] Group** | `group_id uuid NOT NULL FK core.tenant_group` — group-level RLS |
+| **[C] Company** | `company_id uuid NOT NULL FK core.company` — selling entity, company-level RLS |
+| **[L] Location** | `location_id uuid NOT NULL FK core.location` — must belong to `company_id` (composite FK) |
+| **[SD] Soft delete** | `is_deleted bool` · `deleted_at` · `deleted_by`; unique indexes are partial `WHERE NOT is_deleted` |
+| **[X] Extension** | `ext jsonb default '{}'` — buyer-specific custom fields validated by `core.custom_field_def` |
+| **[A] Active** | `is_active bool default true` |
+| **[R] Revisioned document** | `revision_no smallint default 0` · `revision_date date` · `revision_reason text` · snapshot rows in a `*_revision` table |
+
+Types: `money` = `numeric(18,4)`, `qty` = `numeric(18,4)`, `rate` = `numeric(18,8)`, `pct` = `numeric(9,6)`, `code` = `varchar(30)`, `name` = `varchar(200)`. All FKs `ON DELETE RESTRICT`. Codes upper-case and trimmed (CHECK).
+
+---
+
+## 7.3 Schema `core` — tenancy
+
+### core.tenant_group
+[B][A] · `code` UNIQUE · `name` · `reporting_currency char(3)` default `USD`
+
+### core.company  (legal / selling entity)
+[B][G][A][X]
+| Column | Type | Rules |
+|---|---|---|
+| code | code | UNIQUE (group_id, code): `FX`, `HL`, `RG`, `IG`, `DTL`, `AR`, `FUS` |
+| legal_name | name | NOT NULL |
+| doc_prefix | varchar(4) | prefix used in SC numbers: `FL` (Fortunex), `IG` (Innovative)… |
+| country_code | char(2) FK | HK, AE, US |
+| functional_currency | char(3) FK | default `USD`; locked once documents exist |
+| fiscal_year_start_month | smallint | CHECK 1–12; default 4 (Apr–Mar) — **confirm per entity** |
+| tax_registration | jsonb | e.g. UAE TRN, HK BR no., US EIN |
+| bank_accounts | — | in `core.company_bank_account` |
+| represented_by_party_id | uuid FK core.party | the same entity as a party, for intercompany (e.g. Fortunex USA Corp) |
+| letterhead_attachment_id | uuid FK core.attachment | |
+
+### core.company_bank_account
+[B][C][A] · `bank_party_id FK core.party` (role BANK) · `branch_name` · `swift_code varchar(11)` · `account_no_masked varchar(40)` · `account_no_enc bytea` · `currency char(3)` (one row per currency, even on a multi-currency account) · `purpose` CHECK in (`COLLECTION`,`PAYMENT`,`BOTH`) · `is_default_collection bool`
+
+### core.location  (office / branch)
+[B][C][A] · `code` UNIQUE (company_id, code) · `name` · `location_type` CHECK in (`HEAD_OFFICE`,`OFFICE`,`LIAISON_OFFICE`,`SAMPLING_UNIT`) · `country_code` · `timezone` · `address jsonb` · UNIQUE (company_id, id)
+*The Dhaka liaison office is one location used by all teams. The location belongs to Fortunex Ltd (FX); staff create documents for any entity they have access to.*
+
+### core.business_team
+[B][G][A] · `code` (`VANDANA`, `AMIT`, `RANI`, `REEMA`, `SAIFUR`, `RUPA`, `ARUN`) · `name` · `head_user_id FK adm.user` (Business Head / VP) · `product_focus varchar(100)` · UNIQUE (group_id, code)
+
+### core.business_team_member
+[B][G] · `business_team_id FK` · `user_id FK` · `team_role` CHECK in (`HEAD`,`MANAGER`,`MERCHANT`,`PD`,`PRODUCTION`,`DATA_ENTRY`,`TECHNICAL`) · `valid_from` · `valid_to` · UNIQUE (business_team_id, user_id, valid_from)
+
+### core.department
+[B][G][A] · `code` · `name` · `parent_id` · controlled list (Merchandising, Quality Assurance, Commercial, Accounts & Finance, Internal Audit, Design & Development, Technical, Admin, HR, IT, Compliance)
+
+### core.fiscal_year / core.fiscal_period
+Per company, as v0.9: `code` (`2026-27`), dates, `status` (`OPEN`/`CLOSED`); periods 1–12 with `OPEN`/`SOFT_CLOSED`/`CLOSED`; no overlapping years (EXCLUDE with `btree_gist`).
+
+### core.business_calendar
+[B][G] · `location_id FK NULL` · `holiday_date date` · `description` · UNIQUE (group_id, COALESCE(location_id, nil), holiday_date)
+*Weekly off-days per location in `core.location.ext.weekend` (Dhaka Fri–Sat; HK/UAE Sat–Sun). Used by the approval SLA (§7.8).*
+
+---
+
+## 7.4 Schema `core` — reference data and masters
+
+### Global (seeded, no tenant column)
+| Table | Key | Columns |
+|---|---|---|
+| core.currency | `code char(3)` | name, symbol, minor_units |
+| core.country | `code char(2)` | name, iso3 |
+| core.port | uuid | `unlocode varchar(5)` UNIQUE, name, country_code, port_type (`SEA`,`AIR`,`LAND`,`MULTI`) |
+| core.uom | `code varchar(10)` | name, uom_class, decimals — PCS, DZN, SET, PACK, PAIR, MTR, YDS, KG, LBS, GROSS, CONE, ROLL, CTN, SQM |
+| core.uom_conversion | uuid | from_uom, to_uom, factor |
+| core.incoterm | `code varchar(3)` | name, version |
+
+### core.exchange_rate
+[B][G] · `from_currency` · `to_currency` · `rate_date` · `rate_type` (`SPOT`,`BANK_BUY`,`BANK_SELL`,`BUDGET`) · `rate` CHECK > 0 · `source` · UNIQUE (group_id, from, to, rate_date, rate_type)
+
+### core.price_term
+[B][G][A] · `code` (`FOB`,`DDP`,`LDP`,`FCA`,`CIF`) · `name` · `fortunex_handles_import bool` (true for DDP/LDP → ISF, broker, trucker in M2)
+
+### core.payment_term  (structured)
+[B][G][A]
+| Column | Type | Rules |
+|---|---|---|
+| code | code | UNIQUE (group_id, code), e.g. `PT-022` |
+| label | varchar(120) | original text, e.g. "30% ADVANCE 70% AGAINST BL COPY" |
+| term_type | varchar(15) | CHECK in (`TT`,`LC_SIGHT`,`LC_USANCE`,`DA`,`DP`,`OPEN_ACCOUNT`,`NET`) |
+| advance_pct | pct | default 0, CHECK 0–100 |
+| balance_days | smallint | CHECK ≥ 0 |
+| base_event | varchar(15) | CHECK in (`INVOICE`,`BL`,`SHIPMENT`,`DELIVERY`,`ROG`,`DOCUMENTS`,`NONE`) |
+| applies_to | varchar(10) | CHECK in (`CUSTOMER`,`SUPPLIER`,`BOTH`) |
+*The 38 existing strings are mapped one by one during migration; unmapped strings block go-live of that party.*
+
+### core.season
+[B][G][A] · `code` (`SS26`, `S1-26`, `C3A-25`, `HO25`, `FYE2028`) · `name` · `season_type` CHECK in (`SPRING`,`SUMMER`,`FALL`,`WINTER`,`HOLIDAY`,`BUYER_CYCLE`,`YEAR`) · `year smallint` · `buyer_party_id FK NULL` (buyer calendar) · `sequence` · UNIQUE (group_id, code)
+
+### core.product_category / core.garment_type
+[B][G][A] · tree of categories (`APPAREL › TOPS › KNIT_TOPS`…) with `hs_chapter varchar(4)`; garment types (`T_SHIRT`, `POLO`, `SHIRT`, `SWEATER`, `DENIM_PANT`…) as a flat list.
+
+### core.color  (colour library, ~600 seeded)
+[B][G][A] · `code varchar(40)` UNIQUE (group_id, code) · `name` · `hex char(7)` · `pantone_ref varchar(30)`
+
+### core.size_range / core.size  (~670 rows seeded)
+As v0.9: `size_range(code e.g. A-XXS-5XL, name)`, `size(size_range_id, size_code, sort_order)` with UNIQUE (range, code) and (range, sort_order).
+
+### core.hs_code
+[B][G][A] · `destination_country char(2)` · `hts_code varchar(14)` · `description` · `duty_pct pct` · `additional_tariff_pct pct` · `effective_from date` · `effective_to date` · `source` (`BROKER`,`CUSTOMS_SITE`) · UNIQUE (group_id, destination_country, hts_code, effective_from)
+
+### core.delay_reason
+[B][G][A] · `code` · `name` · `category` (`BUYER`,`FACTORY`,`SUPPLIER`,`INTERNAL`,`LOGISTICS`,`FORCE_MAJEURE`)
+
+### core.party
+[B][G][SD][X]
+| Column | Type | Rules |
+|---|---|---|
+| code | varchar(8) | **stable short code**, UNIQUE (group_id, code) **including deleted** (never reused); CHECK `^[A-Z0-9]{2,8}$` |
+| name | name | NOT NULL; trigram index; CHECK name does not look like an address (no leading digits + comma pattern) — soft rule in domain |
+| short_name | varchar(60) | |
+| business_scope | varchar(15) | CHECK in (`INTERNATIONAL`,`DOMESTIC`) — domestic = Bangladesh |
+| country_code | char(2) FK | NOT NULL |
+| tax_ids | jsonb | `{BIN, TIN, VAT, EIN, TRN}` as applicable |
+| default_currency | char(3) | default USD |
+| default_payment_term_id | uuid FK core.payment_term | |
+| default_price_term | code FK core.price_term | |
+| parent_party_id | uuid FK core.party | group/parent company |
+| is_related_party | bool | Simba Fashions, Fortunex USA Corp… |
+| status | varchar(20) | CHECK in (`PENDING_APPROVAL`,`ACTIVE`,`ON_HOLD`,`BLOCKED`,`MERGED`) |
+| merged_into_party_id | uuid FK core.party | set when status = MERGED (de-duplication keeps history) |
+| approved_by, approved_at | | approval by Commercial / ERP admin |
+
+### core.party_role
+[B][G] · `party_id` · `role` CHECK in (`CUSTOMER`,`BRAND`,`END_CUSTOMER`,`FACTORY`,`MATERIAL_SUPPLIER`,`FORWARDER`,`CARRIER`,`CUSTOMS_BROKER`,`TRUCKER`,`CFS`,`BANK`,`TEST_LAB`,`INSPECTION_AGENCY`,`COURIER`) · UNIQUE (party_id, role)
+
+### core.party_company
+[B][G][A] · `party_id` · `company_id` · `default_business_team_id FK NULL` · UNIQUE (party_id, company_id)
+
+### core.party_address / core.party_contact / core.party_bank_account
+As v0.9 (address types `BILLING`,`SHIPPING`,`FACTORY`,`OFFICE`,`NOTIFY`,`WAREHOUSE_DC`). Contacts carry `receives_documents`. Party bank accounts (factories' banks, up to two on an SC) carry SWIFT and masked/encrypted account numbers.
+
+### core.numbering_series / core.numbering_counter
+[B][G]
+| Column | Rules |
+|---|---|
+| doc_type | `SALE_ORDER`, `ORDER_COSTING`, `SALES_CONTRACT`, `STYLE_REF`, … |
+| scope | CHECK in (`GROUP`,`COMPANY`,`LOCATION`) — **SALES_CONTRACT uses GROUP** (one serial across entities) |
+| company_id / location_id | NULL unless scope requires |
+| pattern | tokens `{EP}` entity prefix, `{BUYER}` and `{FACTORY}` party codes, `{FY}` (`26-27`), `{YY}` (`26`), `{SEQ:n}` |
+| reset_policy | `NEVER`, `CALENDAR_YEAR`, `FISCAL_YEAR` |
+| gap_free | bool |
+
+Examples: SC `{EP}-{BUYER}-{FACTORY}-{YY}{SEQ:2}` → `FL-WAL-SSL-26110`; Sale Order `SO/{EP}/{FY}/{SEQ:5}` → `SO/FL/26-27/00012`; Costing `CST/{FY}/{SEQ:5}`.
+Counter: `(series_id, period_key) PK`, `next_value`; allocated with `SELECT … FOR UPDATE` inside the document transaction. A serial is assigned when the document is **submitted**, not on draft save, to keep the series gap-free.
+
+### core.attachment / core.document_type
+`attachment` as v0.9 (entity_type, entity_id, blob_path, sha256, scan_status, versions) plus `document_type_id`.
+`document_type` [B][G][A] · `code` (`BUYER_TECH_PACK`, `INTERNAL_TECH_PACK`, `BUYER_PO`, `MEASUREMENT_CHART`, `QUALITY_REPORT`, `TECHNICAL`, `COSTING_SHEET`, `SC_SIGNED`, `OTHER`) · `applies_to_entity` · `is_confidential bool`
+
+### core.external_ref  (migration & integration traceability)
+`id` · `entity_type` · `entity_id` · `source_system` CHECK in (`MOZART`,`BK_MANUFACTURING`,`EXCEL`,`TALLY`,`SIMBA`,`RETAIL_LINK`) · `source_id varchar(120)` · `import_batch_id FK adm.import_job` · `imported_at` · UNIQUE (source_system, source_id, entity_type)
+
+### core.custom_field_def, core.outbox_event, core.notification
+As v0.9.
+
+---
+
+## 7.5 Schema `adm` — identity & access
+
+As v0.9 (`user` linked to Entra ID, `permission`, `role`, `role_permission`, `user_company_access`, `user_role`, `delegation`, `import_job`, `system_setting`), with these changes:
+
+### adm.data_scope
+[B][G] · `user_id` · `company_id NULL` · `scope_type` CHECK in (`ALL`,`BUSINESS_TEAM`,`CUSTOMER`,`OWN_RECORDS`) · `business_team_id FK NULL` · `party_id FK NULL`
+*Typical: a merchant gets `BUSINESS_TEAM = RANI`; a Business Head gets their team; Management and Commercial get `ALL`.*
+
+### adm.role (seeded system roles, from the SOP)
+`MANAGEMENT`, `BUSINESS_HEAD`, `MERCH_MANAGER`, `MERCHANT`, `DATA_ENTRY`, `PD_MANAGER`, `PRODUCTION_MANAGER`, `TECHNICAL`, `QA`, `RL_TEAM`, `INTERNAL_AUDIT`, `COMMERCIAL_HEAD`, `COMMERCIAL_EXEC`, `ACCOUNTS_HEAD`, `ACCOUNTS_EXEC`, `HR`, `SYSTEM_ADMIN`, `VIEWER`.
+
+### adm.business_rule
+[B][G] · `rule_key varchar(80)` (the 44 keys from `Fortunex_Business_Rules.xlsx`, e.g. `requires_approval_sales_order`) · `company_id NULL` · `value jsonb` · `status` (`CONFIRMED`,`TO_CONFIRM`) · UNIQUE (group_id, rule_key, COALESCE(company_id, nil))
+
+---
+
+## 7.6 Schema `audit`
+
+Unchanged from v0.9: `audit.audit_log` (append-only, monthly partitions, SHA-256 hash chain per company, insert-only privileges) and `audit.access_log`.
+
+---
+
+## 7.7 Schema `mer` — Style, Sale Order, Costing, T&A
+
+### mer.style
+[B][G][SD][X]
+| Column | Type | Rules |
+|---|---|---|
+| style_no | varchar(60) | buyer style no.; UNIQUE (group_id, customer_id, style_no, season_id) WHERE NOT is_deleted |
+| internal_ref | varchar(40) | numbering `STYLE_REF` |
+| customer_id | uuid FK core.party | role CUSTOMER |
+| brand_id | uuid FK core.party NULL | not mandatory (`style_brand_required = false`) |
+| end_customer_id | uuid FK core.party NULL | |
+| season_id | uuid FK core.season | |
+| business_team_id | uuid FK core.business_team | NOT NULL; drives scope |
+| product_category_id, garment_type_id | uuid FK | |
+| gender | varchar(10) | `MEN`,`WOMEN`,`BOYS`,`GIRLS`,`UNISEX`,`INFANT`,`KIDS` |
+| fabric_type | varchar(10) | `KNIT`,`WOVEN`,`SWEATER`,`DENIM`,`OTHER` |
+| description | varchar(500) | |
+| fabric_description | varchar(300) | composition, GSM / gauge |
+| size_range_id | uuid FK | |
+| main_image_attachment_id | uuid FK | |
+| status | varchar(15) | `DEVELOPMENT`,`SELECTED`,`ORDERED`,`DROPPED`,`ARCHIVED` |
+
+*Style is group-level because the same style can be sold through different entities.*
+
+### mer.style_color
+[B][G][SD] · `style_id` · `color_id FK core.color NULL` · `buyer_color_code varchar(40)` · `buyer_color_name varchar(100)` · `sort_order` · UNIQUE (style_id, buyer_color_code)
+
+### mer.style_hs_code
+[B][G] · `style_id` · `destination_country char(2)` · `hs_code_id FK core.hs_code` · `verified_by` (Commercial) · `verified_at` · UNIQUE (style_id, destination_country)
+
+### mer.sale_order  (aggregate root)
+[B][C][L][SD][X][R]
+| Column | Type | Rules |
+|---|---|---|
+| doc_no | varchar(40) | `SALE_ORDER` series; UNIQUE (company_id, doc_no) |
+| business_team_id | uuid FK | NOT NULL |
+| customer_id | uuid FK core.party | role CUSTOMER; linked to `company_id` via party_company |
+| end_customer_id | uuid FK NULL | |
+| brand_id | uuid FK NULL | |
+| season_id | uuid FK | |
+| order_type | varchar(5) | CHECK in (`FOB`,`CMPT`); NOT NULL |
+| price_term | code FK core.price_term | NOT NULL |
+| order_basis | varchar(12) | CHECK in (`PROJECTION`,`CONFIRMED`) — a projection is not a PO |
+| buyer_reference | varchar(80) | MBP file / confirmation ref (POs are on deliveries) |
+| order_date | date | |
+| currency | char(3) | default USD |
+| payment_term_id | uuid FK | customer term |
+| merchant_id | uuid FK adm.user | NOT NULL |
+| total_qty | qty | maintained |
+| total_sale_value | money | maintained |
+| total_factory_value | money | maintained from approved SC lines |
+| status | varchar(15) | see below |
+| status_reason | text | required for `ON_HOLD`, `CANCELLED` |
+| approved_at, approved_by | | |
+
+**Status:** `DRAFT → SUBMITTED → APPROVED → IN_WORK → PARTIALLY_SHIPPED → SHIPPED → CLOSED`; `SUBMITTED → DRAFT` (rejected); `APPROVED/IN_WORK → REVISING → APPROVED` (Management approves revisions); `ON_HOLD` ↔ previous; `CANCELLED`. Lines are editable only in `DRAFT` and `REVISING`.
+
+### mer.sale_order_revision
+[B][C] · `sale_order_id` · `revision_no` · `revision_date` · `snapshot jsonb` · `diff jsonb` · `reason text NOT NULL` · `source` (`BUYER_PO_REVISION`,`INTERNAL`) · `approval_request_id` · UNIQUE (sale_order_id, revision_no)
+
+### mer.sale_order_style
+[B][C] · `sale_order_id` · `line_no` · `style_id` (same customer — domain rule) · `costing_id FK mer.costing NULL` (approved order costing; required before SC) · `unit_price money` (default sale price) · `price_basis` CHECK in (`PCS`,`PACK`,`CARTON`,`DOZEN`) · `pcs_per_price_unit int` default 1 · `uom` default `PCS` · `total_qty` · `total_value` · `status` (`ACTIVE`,`CANCELLED`) · UNIQUE (sale_order_id, line_no), UNIQUE (sale_order_id, style_id)
+
+### mer.order_delivery
+[B][C]
+| Column | Type | Rules |
+|---|---|---|
+| sale_order_style_id | uuid FK | |
+| delivery_no | smallint | UNIQUE (sale_order_style_id, delivery_no) |
+| buyer_po_no | varchar(60) | NULL only while `order_basis = PROJECTION`; UNIQUE (company_id, customer, buyer_po_no, style) via domain check |
+| channel | varchar(12) | CHECK in (`BULK`,`INITIAL_SET`,`STORE_REPL`,`ECOM`) |
+| ex_factory_date | date | NOT NULL |
+| handover_date | date | CHECK ≥ ex_factory_date |
+| in_store_date | date | buyer's in-store / DDP date |
+| ship_mode | code | `SEA`,`AIR`,`SEA_AIR`,`COURIER` |
+| destination_country | char(2) | |
+| destination_port_id | uuid FK core.port | |
+| ship_to_address_id | uuid FK core.party_address NULL | DC / warehouse |
+| total_qty, total_value | | maintained |
+| status | varchar(10) | `OPEN`,`PARTIAL`,`SHIPPED`,`CANCELLED` |
+
+### mer.order_pack
+[B][C] · `order_delivery_id` · `pack_code varchar(30)` (buyer pack id) · `pack_type` CHECK in (`SINGLE`,`SOLID`,`RATIO`,`ASSORTED`) · `number_of_packs int CHECK > 0` · `units_per_pack int` (maintained = Σ ratio) · `pack_price money NULL` · `pack_upc varchar(20)` · UNIQUE (order_delivery_id, pack_code)
+
+### mer.order_pack_ratio
+[B][C] · `order_pack_id` · `style_color_id` · `size_id` · `ratio_qty int CHECK > 0` · UNIQUE (order_pack_id, style_color_id, size_id)
+
+### mer.order_line_breakdown
+[B][C]
+| Column | Type | Rules |
+|---|---|---|
+| order_delivery_id | uuid FK | |
+| style_color_id | uuid FK | same style (domain rule) |
+| size_id | uuid FK | in the style's size range |
+| qty | qty | CHECK > 0 |
+| unit_price | money | per piece equivalent, CHECK ≥ 0 |
+| line_value | money | GENERATED (qty × unit_price) STORED |
+| upc | varchar(20) | |
+| source | varchar(12) | CHECK in (`DIRECT`,`PACK_DERIVED`,`IMPORTED`) |
+| status | varchar(10) | `ACTIVE`,`CANCELLED` |
+UNIQUE (order_delivery_id, style_color_id, size_id). **Rule:** when packs exist for a delivery, qty = Σ(ratio × packs) for that colour/size (checked on submit).
+
+### mer.costing  (development or order costing)
+[B][G][SD][R]
+| Column | Type | Rules |
+|---|---|---|
+| doc_no | varchar(40) | `ORDER_COSTING` series |
+| style_id | uuid FK | |
+| sale_order_style_id | uuid FK NULL | set for order costing |
+| company_id | uuid FK NULL | selling entity (order costing) |
+| costing_stage | varchar(12) | CHECK in (`DEVELOPMENT`,`ORDER`) — development costing arrives in M3; MVP uses `ORDER` |
+| copied_from_costing_id | uuid FK NULL | development → order copy (PD-14) |
+| round_no | smallint | |
+| order_type | varchar(5) | `FOB`,`CMPT` |
+| price_term | code | |
+| factory_id | uuid FK core.party NULL | designated factory for CM/CMPT |
+| currency | char(3) | |
+| quantity_basis | qty | qty the costing is valid for |
+| sale_price | money | per piece |
+| factory_price | money | per piece: FOB price (FOB) or CMPT rate (CMPT) |
+| material_cost | money | per piece, CMPT only (Σ lines supplied by Fortunex) |
+| internal_expense | money | per piece (Σ internal expense lines) |
+| margin_amount | money | maintained: sale − factory − material − internal |
+| margin_pct | pct | maintained |
+| status | varchar(15) | `DRAFT → SUBMITTED → APPROVED_L1 → APPROVED`; `REJECTED → DRAFT` (loop B) |
+
+### mer.costing_line
+[B][G] · `costing_id` · `line_group` CHECK in (`FABRIC`,`YARN`,`TRIMS`,`ACCESSORIES`,`PACKING`,`CM`,`CMPT`,`WASH`,`PRINT_EMB`,`TESTING`,`OTHER`) · `description` · `item_ref varchar(80)` (item master link arrives with BOM in M2) · `consumption numeric(12,4)` · `uom` · `wastage_pct` · `rate money` · `amount_per_pc money` · `supplied_by` CHECK in (`FACTORY`,`FORTUNEX`) (CMPT: FORTUNEX lines become the BOM) · `sort_order`
+
+### mer.costing_internal_expense
+[B][G] · `costing_id` · `expense_type` CHECK in (`FREIGHT`,`DUTY`,`TARIFF`,`FINANCE`,`COMMERCIAL`,`INSPECTION`,`TESTING`,`REBATE_RESERVE`,`OTHER`) · `basis` CHECK in (`PER_PC`,`PCT_OF_SALE`,`LUMP_SUM`) · `rate` · `amount_per_pc` · `remarks`
+*Permission `mer.costing.internal_expense.read` is required to see this table; it is never printed on factory documents.*
+
+### mer.ta_template / mer.ta_template_task / mer.ta_plan / mer.ta_task
+As v0.9, with these changes:
+- `ta_template` gains `stage` (`SAMPLING`,`BULK`), `buyer_party_id` (buyer-wise, decision 18 Nov), `fabric_type`, `order_type`, `total_days` (77 / 92 / 90 / 75 / 100 / 120 / 45).
+- `ta_task` gains `owner_role` and `alert_rule_code` (links to the timed rules R01–R41).
+- Plans are created per sale order (bulk) and later per style (sampling, M3).
+
+---
+
+## 7.8 Schema `core` — SOP approval engine
+
+### core.approval_policy
+[B][G][A]
+| Column | Type | Rules |
+|---|---|---|
+| doc_type | code | `SALE_ORDER`, `ORDER_COSTING`, `FACTORY_ALLOCATION`, `SALES_CONTRACT`, `SALE_ORDER_REVISION`, `SALES_CONTRACT_REVISION`, `PARTY`, later `BOM`, `RMPO`, `CONTAINER_COSTING`, `PAYMENT` |
+| step_no | smallint | 1, 2 |
+| approver_role | code FK adm.role | e.g. `BUSINESS_HEAD` or `MERCH_MANAGER` (any of a role group) |
+| approver_scope | varchar(15) | CHECK in (`BUSINESS_TEAM`,`COMPANY`,`GROUP`) — BH/MM of the document's team |
+| condition | jsonb | e.g. `{"order_type":"CMPT"}`; empty = always |
+| due_business_days | smallint | 0 = same day (Day 1 rule); counted from submission |
+| escalate_to_role | code | default `MANAGEMENT` |
+| escalate_after_business_days | smallint | default 1 |
+| UNIQUE | | (group_id, doc_type, step_no, condition hash) |
+
+**Seed (from the ERP Entry SOP):** SALE_ORDER 1: BH/MM · ORDER_COSTING 1: BH/MM, 2: MANAGEMENT · FACTORY_ALLOCATION 1: MANAGEMENT · SALES_CONTRACT 1: MANAGEMENT · all revisions 1: MANAGEMENT · PARTY 1: COMMERCIAL_HEAD.
+
+### core.approval_request / core.approval_step
+As v0.9 plus: `approval_step.due_at timestamptz` · `reminded_at` · `escalated_at` · `escalated_to_user_id`. Maker ≠ approver is enforced in the domain and by CHECK through `requested_by`. A Celery beat job evaluates due steps every 15 minutes against `core.business_calendar`.
+
+---
+
+## 7.9 Schema `src` — Factory allocation, Sales Contract, CBD
+
+### src.factory_profile
+[B][G][X] · `party_id UNIQUE` (role FACTORY) · `factory_type` (`MANUFACTURER`,`SUBCONTRACTOR`,`SAMPLING_UNIT`) · `capabilities varchar(30)[]` (`KNIT`,`WOVEN`,`DENIM`,`SWEATER`,`WASH`…) · `monthly_capacity_pcs` · `location_area` (Savar, Gazipur, CEPZ…) · `approval_status` (`PENDING`,`APPROVED`,`CONDITIONAL`,`SUSPENDED`) · `is_sister_concern bool` (Simba)
+
+### src.factory_allocation
+[B][C] · `sale_order_style_id` · `order_delivery_id NULL` (NULL = whole style) · `factory_id` · `allocated_qty qty` · `proposed_by` (Team Leader) · `status` (`PROPOSED`,`APPROVED`,`REJECTED`,`CANCELLED`) · `approval_request_id`
+*SC lines can only be created for an approved allocation (factory + style).*
+
+### src.sales_contract  (Sales Contract / GMPO — aggregate root)
+[B][C][SD][X][R]
+| Column | Type | Rules |
+|---|---|---|
+| sc_no | varchar(40) | master SC no. from group series; UNIQUE (group_id, sc_no) |
+| legacy_refs | varchar(40)[] | e.g. `PPO/26-27/156` from Mozart/BK |
+| factory_id | uuid FK core.party | role FACTORY, profile approved |
+| customer_id | uuid FK core.party | the buyer the goods are for |
+| business_team_id | uuid FK | |
+| order_type | varchar(5) | `FOB`,`CMPT` |
+| price_basis | code FK core.price_term | factory price basis (`FOB` normally; `DDP` where the factory delivers) |
+| is_projection | bool | SC raised on projection (#35) |
+| currency | char(3) | |
+| payment_term_id | uuid FK | factory term |
+| factory_bank_account_ids | uuid[] | up to two (Arvind case) |
+| ship_mode, destination | | default for lines |
+| total_qty, total_factory_value | | maintained |
+| status | varchar(15) | `DRAFT → SUBMITTED → APPROVED → ISSUED → IN_PRODUCTION → COMPLETED → CLOSED`; `REVISING`; `CANCELLED` |
+| issued_at | timestamptz | printed PDF carries `Rev n` + `revision_date` |
+
+### src.sales_contract_revision
+[B][C] · `sales_contract_id` · `revision_no` · `revision_date` · `snapshot jsonb` · `diff jsonb` · `reason` · `trigger` (`BUYER_PO_REVISION`,`ACTUAL_PI_REVISION`,`PRICE`,`QTY`,`DATE`,`OTHER`) · `approval_request_id` · UNIQUE (sales_contract_id, revision_no)
+
+### src.sc_line
+[B][C]
+| Column | Type | Rules |
+|---|---|---|
+| sales_contract_id | uuid FK | |
+| line_no | smallint | |
+| sale_order_style_id | uuid FK NULL | NULL only on projection SC |
+| style_id | uuid FK | |
+| order_delivery_id | uuid FK NULL | buyer PO / delivery; NULL on projection |
+| qty | qty | CHECK > 0 |
+| factory_unit_price | money | CHECK ≥ 0 |
+| line_value | money | GENERATED |
+| ex_factory_date | date | |
+| status | varchar(10) | `ACTIVE`,`CANCELLED` |
+| mapped_from_line_id | uuid FK NULL | projection line this firm line consumes |
+
+**Rules:** Σ qty of active SC lines per delivery ≤ delivery qty × (1 + buyer tolerance); the SC's company must equal the sale order's company; the projection balance = projected qty − Σ mapped firm qty (report).
+
+### src.cbd  (cost breakdown per SC)
+[B][C][R] · `sales_contract_id UNIQUE` · `cbd_no` (= sc_no unless overridden) · `status` (`DRAFT`,`CHECKED`,`REVISED`) · `checked_by` (Commercial) · `checked_at`
+
+### src.cbd_line
+[B][C] · `cbd_id` · `style_id` · `sale_order_style_id` · `qty` · `sale_price` · `factory_price` · `material_cost` · `freight_reserve_pc` · `duty_reserve_pc` · `tariff_reserve_pc` · `finance_reserve_pc` · `other_reserve_pc` · `margin_pc` (maintained) · `source_costing_id`
+*Created from the approved order costing when the SC is drafted. The freight reserve is what container costing (M2) compares against.*
+
+---
+
+## 7.10 Reporting (MVP)
+
+`rpt.mv_contract_summary` (materialized, refreshed every 15 min and on SC approval). It reproduces the existing Contract Summary workbook so it can be retired:
+- **Grain:** entity, buyer, factory, SC no, SC date, order type, SC qty/value, shipped qty/value (from M2; until then from migrated history), open qty/value, fulfilment %, status, SC month.
+- **Views on top:** entity pivot, buyer order book, factory allocation, data-quality flags (SC without factory, line without delivery date).
+- **Also in the MVP:** `rpt.v_open_approvals` (pending and escalated by approver) and `rpt.v_ta_delays`.
+
+---
+
+## 7.11 Migration staging (schema `mig`)
+
+| Table | Content |
+|---|---|
+| mig.party_raw | party master workbooks, Mozart party export |
+| mig.payment_term_map | 38 strings → structured terms (filled by Commercial / Accounts) |
+| mig.color_raw, mig.size_raw, mig.season_raw | quick-setup masters |
+| mig.sc_raw | Contract Summary (3,083 lines) + SC SL registers |
+| mig.mozart_sale_order_raw / mig.mozart_costing_raw | Mozart exports for open orders |
+
+Each row has `batch_id`, `row_no`, `raw jsonb`, `status` (`NEW`,`VALID`,`ERROR`,`LOADED`) and `errors jsonb`. Loaded rows create `core.external_ref`. Staging data is purged 90 days after cut-over sign-off.
+
+---
+
+## 7.12 Cross-module FKs (documented exceptions)
+
+| From | To | Why |
+|---|---|---|
+| src.factory_allocation, src.sc_line → mer.sale_order_style, mer.order_delivery | The SC is always for a sale order delivery |
+| src.cbd_line → mer.costing | CBD values come from the approved costing |
+| every module → core.*, adm.user | Shared kernel |
+
+No FK from `mer` to `src`. Merchandising learns SC approval through the `src.SalesContractApproved` event (e.g. to update `total_factory_value`).
+
+---
+
+## 7.13 MVP ERD
+
+```mermaid
+erDiagram
+    TENANT_GROUP ||--o{ COMPANY : owns
+    COMPANY ||--o{ LOCATION : has
+    COMPANY ||--o{ COMPANY_BANK_ACCOUNT : holds
+    TENANT_GROUP ||--o{ BUSINESS_TEAM : has
+    BUSINESS_TEAM ||--o{ BUSINESS_TEAM_MEMBER : includes
+    USER ||--o{ BUSINESS_TEAM_MEMBER : "is"
+    USER ||--o{ USER_ROLE : holds
+    ROLE ||--o{ USER_ROLE : assigned
+    USER ||--o{ DATA_SCOPE : "limited by"
+
+    PARTY ||--o{ PARTY_ROLE : plays
+    PARTY ||--o{ PARTY_COMPANY : "trades with"
+    COMPANY ||--o{ PARTY_COMPANY : links
+    PARTY ||--o{ PARTY_ADDRESS : has
+    PAYMENT_TERM ||--o{ PARTY : "default"
+    PARTY ||--o| FACTORY_PROFILE : "if factory"
+    SIZE_RANGE ||--o{ SIZE : contains
+    HS_CODE ||--o{ STYLE_HS_CODE : "applies"
+
+    PARTY ||--o{ STYLE : "customer of"
+    BUSINESS_TEAM ||--o{ STYLE : owns
+    SEASON ||--o{ STYLE : groups
+    STYLE ||--o{ STYLE_COLOR : has
+    COLOR ||--o{ STYLE_COLOR : "library"
+    STYLE ||--o{ STYLE_HS_CODE : "by destination"
+
+    PARTY ||--o{ SALE_ORDER : places
+    COMPANY ||--o{ SALE_ORDER : "sells via"
+    SALE_ORDER ||--o{ SALE_ORDER_REVISION : history
+    SALE_ORDER ||--o{ SALE_ORDER_STYLE : contains
+    STYLE ||--o{ SALE_ORDER_STYLE : "ordered as"
+    SALE_ORDER_STYLE ||--o{ ORDER_DELIVERY : "PO / channel / date"
+    ORDER_DELIVERY ||--o{ ORDER_PACK : packs
+    ORDER_PACK ||--o{ ORDER_PACK_RATIO : ratios
+    ORDER_DELIVERY ||--o{ ORDER_LINE_BREAKDOWN : "color x size"
+    STYLE_COLOR ||--o{ ORDER_LINE_BREAKDOWN : color
+    SIZE ||--o{ ORDER_LINE_BREAKDOWN : size
+
+    STYLE ||--o{ COSTING : costed
+    COSTING ||--o{ COSTING_LINE : lines
+    COSTING ||--o{ COSTING_INTERNAL_EXPENSE : reserves
+    COSTING ||--o{ SALE_ORDER_STYLE : "approved price"
+
+    SALE_ORDER_STYLE ||--o{ FACTORY_ALLOCATION : allocated
+    PARTY ||--o{ SALES_CONTRACT : "factory"
+    SALES_CONTRACT ||--o{ SALES_CONTRACT_REVISION : "Rev n"
+    SALES_CONTRACT ||--o{ SC_LINE : contains
+    ORDER_DELIVERY ||--o{ SC_LINE : "factory qty & price"
+    SALES_CONTRACT ||--|| CBD : "cost breakdown"
+    CBD ||--o{ CBD_LINE : "per style"
+
+    TA_TEMPLATE ||--o{ TA_TEMPLATE_TASK : defines
+    SALE_ORDER ||--o{ TA_PLAN : "tracked by"
+    TA_PLAN ||--o{ TA_TASK : contains
+
+    APPROVAL_POLICY ||--o{ APPROVAL_REQUEST : governs
+    APPROVAL_REQUEST ||--o{ APPROVAL_STEP : steps
+```
+
+`AUDIT_LOG`, `ATTACHMENT`, `OUTBOX_EVENT`, `NOTIFICATION` and `EXTERNAL_REF` are polymorphic and connect to every business table.
+
+**Table count (MVP):** core 44 · adm 11 · audit 2 · mer 17 · src 7 · mig 8 → **89 tables** + 3 reporting views.
+
+---
+
+## 7.14 Row-Level Security, indexes, partitions
+
+* **RLS:**
+  - `[C]` tables: `company_id = ANY(app.company_ids)`.
+  - `[G]` tables: `group_id = app.group_id`.
+  - Business-team and customer scopes are enforced in the application query layer and covered by permission tests.
+  - DB roles: `fx_migrator` (owner of all tables; runs migrations and jobs; exempt from RLS because RLS is enabled but not forced, the only option on Azure where BYPASSRLS cannot be granted) and `fx_app` (API login; owns nothing, no BYPASSRLS; audit schema SELECT/INSERT only). Created by `manage.py bootstrap_db_roles`. A read-only reporting role arrives with the read replica (W4).
+  - Audit log: rows are inserted in the business transaction and sealed into a per-company SHA-256 hash chain by a job every minute (`audit.seal()`), so writers never queue on a chain lock; `audit.verify_chain()` runs nightly.
+* **Key indexes:**
+
+| Table | Index | Serves |
+|---|---|---|
+| party | trigram on `name` | lookups and duplicate check |
+| style | trigram on `style_no`; `(business_team_id, season_id)` | style search, team filters |
+| sale_order | `(company_id, status, order_date DESC)`; `(business_team_id, status)`; `(customer_id, season_id)` | order lists |
+| order_delivery | `(company_id, ex_factory_date) WHERE status IN ('OPEN','PARTIAL')`; `(buyer_po_no)` | shipment plan, PO search |
+| sales_contract | `(group_id, sc_no)`; `(factory_id, status)`; `(customer_id, status)` | SC lookups |
+| sc_line | `(order_delivery_id)`; `(sale_order_style_id)` | allocation check |
+| approval_step | `(approver_user_id, decision, due_at)` | "my approvals", escalation job |
+| ta_task | `(company_id, status, COALESCE(revised_date, planned_date))` | delay report |
+
+* **Partitions:** audit log monthly, outbox daily; `order_line_breakdown` and `order_pack_ratio` are unpartitioned until 50M rows (≈ 10M pcs/yr gives ~1–2M breakdown rows/yr).
+
+---
+
+## 7.15 Seed data
+
+| Data | Source |
+|---|---|
+| Companies FX, HL, RG, IG, DTL (+ AR, FUS inactive until confirmed); Dhaka liaison location | Group COA entity profiles |
+| Business teams and members | users_roles_and_approvals FINAL + employee sections (controlled names) |
+| Roles, permissions, approval policies | ERP Entry SOP |
+| Business rules (44 keys) | Fortunex_Business_Rules.xlsx |
+| Parties (~180 after de-duplication) with short codes | party master FINAL + Mozart export |
+| Payment terms (38 → structured) | payment terms.xlsx + mapping by Accounts |
+| Seasons, ~600 colours, ~670 size rows, UoM, garment types, categories | 07-Quick-Setup-Masters_Fortunex_FILLED.xlsx |
+| HS codes / duty | HS CODE & DUTY %.xlsx + broker list |
+| T&A templates (buyer-wise; 77/92 sampling; 90/75/100/120/45 bulk) | Fortunex_Critical_Path_TNA + team templates |
+| Open SCs (519 active lines) and open sale orders | Contract Summary + Mozart export |
+| Currencies, countries, UN/LOCODE ports | ISO / UN |
+
+---
+
+## 7.16 Questions to settle before build (week 1)
+
+1. Functional currency and financial-year start for each entity (USD and April assumed).
+2. Is **Hopelink** a selling entity in the MVP? Are Arion Inc and Fortunex USA Corp in scope?
+3. Buyer over/under-shipment tolerance per buyer (needed for the SC-line rule).
+4. Who is "Management" for each approval (named directors), and who approves new parties?
+5. Is the SC serial (2601…) group-wide in every year, and does each entity keep its own prefix (`FL`, `IG`; what do HL, RG and DTL use)?
+6. Pilot business team for cut-over (recommendation in the roadmap).
+7. Can BlueKaktus provide a full export of styles, sale orders, costings and SCs with attachments, and when?

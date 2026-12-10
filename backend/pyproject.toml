@@ -1,0 +1,85 @@
+[project]
+name = "fortunex-erp-backend"
+version = "0.1.0"
+description = "Fortunex ERP — backend API (Django + DRF)"
+requires-python = ">=3.12"
+# Runtime dependencies are pinned in requirements.txt; ranges here document intent.
+dependencies = [
+  "Django>=5.2,<5.3",            # LTS line (supported to April 2028)
+  "djangorestframework>=3.16",
+  "drf-spectacular>=0.28",
+  "psycopg[binary]>=3.2",
+  "PyJWT[crypto]>=2.10",
+  "gunicorn>=23",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+extend-exclude = ["**/migrations/*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "DJ", "SIM", "RUF", "PT", "N", "C4", "DTZ", "T20"]
+ignore = [
+  "RUF012",  # Django Meta / DRF class attributes are mutable by convention
+  "RUF001", "RUF002", "RUF003",  # en dashes and arrows in business text are intended
+  "N818",    # domain errors are named for the business condition (NotFound, AccessDenied…)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S105", "S106"]
+"config/settings/*.py" = ["F405", "F403", "S105"]
+"fortunex/platform/audit/models.py" = ["DJ001"]  # unmanaged model mirroring nullable SQL columns
+"fortunex/shared_kernel/infrastructure/models.py" = ["DJ012"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["fortunex", "config"]
+
+[tool.mypy]
+python_version = "3.12"
+plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
+strict = false
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+disallow_untyped_defs = false
+exclude = ["migrations/", "\\.venv/"]
+
+[[tool.mypy.overrides]]
+module = "fortunex.shared_kernel.domain.*"
+disallow_untyped_defs = true   # the domain layer is fully typed
+
+[tool.django-stubs]
+django_settings_module = "config.settings.test"
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings.test"
+python_files = ["test_*.py"]
+addopts = "-ra --strict-markers"
+markers = [
+  "postgres: needs a real PostgreSQL server (RLS, partitions, schemas)",
+]
+testpaths = ["fortunex", "tests"]
+
+[tool.importlinter]
+root_package = "fortunex"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Domain layer is framework-free"
+type = "forbidden"
+source_modules = ["fortunex.shared_kernel.domain"]
+forbidden_modules = ["django", "rest_framework", "psycopg"]
+
+[[tool.importlinter.contracts]]
+name = "Shared kernel does not depend on platform or business modules"
+type = "forbidden"
+source_modules = ["fortunex.shared_kernel"]
+forbidden_modules = ["fortunex.platform", "fortunex.modules"]
+
+[[tool.importlinter.contracts]]
+name = "Platform does not depend on business modules (except identity/tenancy masters)"
+type = "forbidden"
+source_modules = ["fortunex.platform.audit", "fortunex.platform.observability"]
+forbidden_modules = ["fortunex.modules"]
