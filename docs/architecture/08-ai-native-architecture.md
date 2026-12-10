@@ -24,16 +24,57 @@ Fortunex ERP is designed so that **documents drive the ERP**. A buyer PO, tech p
 
 ---
 
-## 2. What the existing AI engine is, and what it gives us
+## 2. The existing AI engine: the ERP Automation Hub, and what it gives us
 
-`D:\Fortunex-AI` was analysed file by file. It is the **Fortunex AI Service Desk**: IT support in Microsoft Teams. Its parts are FastAPI, the Teams SDK, SQLAlchemy and Alembic, SQLite or PostgreSQL, FAISS, Gemini (`google-genai`) and LangChain text splitters. The code has about 4,000 lines, plus 1,800 lines of tests. It is at "Phase 1, Milestone 3" and has not yet run against live Teams or a production PostgreSQL server (its own README says so).
+The engine is `D:\ERP Agent`, the **Fortunex ERP Automation Hub** (private repository `ABD1743/fortunex-erp-hub`). It was analysed from its code, its master rules file (`CLAUDE.md`) and its working rules (`knowledge/rules/`). The analysis covers:
 
-**It does not yet do ERP automation.** No code extracts structured business fields (PO lines, sizes, prices), classifies buyer or commercial documents, creates or updates ERP records, executes workflows, reads mailboxes, or learns business rules. Those capabilities are designed below and must be built.
+- **Program:** Python, about 25,000 lines including 339 tests and 43 real sample documents with expected outputs (`tests/expected.json`). It is last documented on 1 Dec 2026.
+- **Purpose:** it reads buyer and supplier documents and **enters them into BlueKaktus Mozart through a browser bot** (Playwright), currently against the Mozart *test* server.
+- **How people use it:** a local dashboard. Its order is read → plan → dry run → a person approves → live entry.
+- **Libraries:** pdfplumber, openpyxl and xlrd for reading files; Gemini (default) or Claude as an AI reader fallback; a SQLite knowledge store.
 
-What it does contain is worth keeping, because it solves the hard, unglamorous problems well:
+### 2.1 What it does today (verified in the code)
 
-| Service Desk component | What it does | Quality | Decision for Fortunex ERP |
-|---|---|---|---|
+| Capability | How | Hub files |
+|---|---|---|
+| **Document recognition** | Recognises a file by its content, not its name: buyer PO, order Excel, cost sheet, packing instruction, tech pack, shipment advice, factory/vendor invoice, or "nothing to enter" (lab reports, BLs, LCs, BOM and barcode lists, trackers) | `workflows.detect` |
+| **Fixed-layout buyer readers, no AI** | Wal-Mart USA and Canada (.rtf), Aeropostale/SPARC (Infor Nexus wholesale, e-SPS international), Lucky Brand, Arvind, Cencosud PI, Wrogn, U.S. Polo, Turtle, Falabella PI, Catalyst PO, and the old-ERP Sales Order template. **Every reader checks the document's own totals** and marks a row ERROR when they differ | `walmart_po.py`, `aero_po.py`, `sparc_po.py`, … `po_reader.py`, `order_excel_reader.py` |
+| **Cost sheets** | CBD, old-ERP costing PDF and LDP sheets with fabric/trim sections. Lines are reconciled to the sheet's totals. When there are several versions, a person must choose one; CM/WASH and shared-cost sheets are left to a person | `costing_reader.py` |
+| **Tech packs** | Six buyer layouts (Walmart/Catalyst graphic packs, Walmart PLM, Centric/Aeropostale, Nautica grids, multi-style packs, Ocean Pacific). Reads style, customer, brand, season, fabric, wash, fit, colourways, BOM, trims and measurements, then creates the style and the sample | `techpack.py`, `config/techpack.json` |
+| **Packing, shipment, vendor invoice, BOM preparation** | Packing instruction → style packing; shipment advice → shipment draft; factory invoice → vendor invoice draft; BOM lines prepared for the material owner (Asad), not entered | `packing_reader.py`, `shipment_reader.py`, `vendor_invoice_reader.py`, `bom_prep.py` |
+| **AI reader fallback** | Used only when no fixed reader recognises a file. Uses structured JSON output in the hub's own shapes, a cache keyed by content hash + provider + prompt + schema, and a usage log. AI-read rows are always marked for review | `ai_reader.py` |
+| **Master-data matching and learned corrections** | Customer, brand and season maps. Corrections are remembered *per buyer* (buyer style → ERP style, PO customer → ERP customer, colour/size/term). Prices are never guessed, copied or remembered | `mappings.py`, `config/*.json` |
+| **Duplicate prevention** | Three layers: file hash, document business key (PO no. + styles, invoice no. + factory, container), and an action idempotency key | `dedupe.py` |
+| **Human control** | A plan per row with a row hash. An approval is valid only for an unchanged row, after a dry run, and expires after 24 h. Rows are tiered read-only / draft / record. There is a written **people-only actions** list. Three independent write locks guard every dry run, and the management copy is review-only | `plans.py`, `erp/safety.py`, `knowledge/rules/01-people-only-actions.md` |
+| **Operations** | Run ledger, checkpoints and resume, error classes with known fixes, failure capsules, and a crawler that maps BlueKaktus screens | `engine.py`, `knowledge/ledger.py`, `knowledge/erp_kb.py`, `tools/discover_erp.py` |
+
+**What it does not have** and the ERP must add: OCR for scanned PDFs (it reports them as unreadable), mailbox intake (no Graph or IMAP code), multi-user server operation (a local dashboard without its own login), PostgreSQL and company-level tenancy, and field-level confidence with source locators (rows carry READY / CHECK / ERROR with a message instead).
+
+### 2.2 How it becomes part of Fortunex ERP
+
+| Hub part | Decision |
+|---|---|
+| Recognition, fixed-layout readers, cost sheet, tech pack, packing, shipment and invoice readers, with their tests and sample corpus | **Extract into one shared, framework-free Python package, `fortunex-docintel`.** The readers already depend only on the standard library, openpyxl and pdfplumber. The package outputs a neutral document model (`BuyerOrder`, `CostSheet`, `PackingInstruction`, `TechPack`, `ShipmentAdvice`, `VendorInvoice`) with status, messages and source locations. **The Hub (for Mozart) and Fortunex ERP both use the same package**, so a buyer layout fixed once is fixed in both systems during the Mozart overlap |
+| AI reader | Moves into the package behind a provider interface. In the ERP it is called through the model gateway (budgets, `ai.invocation`), and the content-hash cache becomes a table |
+| READY / CHECK / ERROR and their messages | Become rule results on the draft. ERROR blocks acceptance; CHECK is amber with the hub's message; READY with reconciled totals is green for fixed-layout reads. AI reads are never green until the verifier agrees ([§6](#6-confidence-model)) |
+| Learned corrections and buyer maps | Become `ai.buyer_format` and mapping rows per buyer, migrated from the hub's `knowledge.db` with their rules intact (buyer-scoped, never prices) |
+| Business keys for duplicates | Become unique constraints and duplicate rules in the ERP modules (for example buyer PO no. per party) |
+| Plan → dry run → approve → live, risk tiers | Not needed as such: the ERP creates drafts through its own services in one transaction, and nothing is committed until a person accepts it. The **people-only actions list is adopted as the "never L3" list** ([§7](#7-autonomy-levels-and-guardrails)) |
+| Playwright bot, recipes, write guards, crawler and the BlueKaktus screen knowledge | **Not used by Fortunex ERP**, which has APIs. They stay in the Hub to serve Mozart and retire with Mozart (ADR-0001). The crawler's Mozart field maps help the data migration |
+| `knowledge/rules/*.md` (costing approval flow, BOM for Asad, commercial chain, order life cycle, CRP findings) | Inputs to each module's AI automation analysis ([§9](#9-definition-of-ready-for-every-business-module)) |
+| `tests/samples` and `expected.json` | Seed of the ERP evaluation set (`ai.eval_case`) |
+
+### 2.3 The IT Service Desk (`D:\Fortunex-AI`)
+
+This folder was analysed first by mistake. It is the **Fortunex AI Service Desk**, IT support in Microsoft Teams, and stays a separate product. Three parts fill gaps in the Hub and are ported:
+
+- its **scanned-page OCR and file-safety limits**, which go into `fortunex-docintel`;
+- its **quota-aware Gemini client**, which goes into the model gateway;
+- its **independent verification pattern** (a second call scores how well the sources support the answer; confidence is the lower score), which becomes the field verifier.
+
+Its Teams adapter is a candidate for the Notification Framework.
+
+---|---|---|---|
 | `knowledge/extract.py` | Reads PDF, DOCX, XLSX, CSV, TXT, RTF, ZIP and images into located sections ("page 3", "sheet X, rows 2–21"). Falls back to OCR for scanned pages. Defends against zip bombs, huge images, password-protected files and row floods | High | **Port** into `platform.ai.documents.reader`. Becomes the first stage of Document Intelligence. Keep its limits and locators; extend locators to cell and bounding box for evidence |
 | `ai/gemini.py` | Gemini client: JSON-schema output, per-minute limiter, a separate allowance for background work, short-term versus daily quota handling, pause after repeated failures, and logs that never contain document text or keys | High | **Port** into `platform.ai.gateway.providers.gemini`. Its limits become per-company budgets; calls are recorded in `ai.invocation` |
 | `ai/assistant.py` | One call triages and drafts, then a *separate* call scores coverage and support. Confidence is the lower score. Answers below threshold are refused; only cited sources may be used | High (pattern) | **Reuse the pattern**: an extractor plus an independent verifier, with confidence as the minimum ([§6](#6-confidence-model)). The IT-specific prompts are not reused |
@@ -120,10 +161,10 @@ Mapping to the requested human workflow: **AI Draft** = ⑥, **Human Review** = 
 
 ### 4.2 Document Intelligence: read, classify, extract, verify
 
-* **Reader** (ported from the Service Desk) produces sections with locators. Scanned pages go to OCR through the gateway. Excel stays tabular, with header-repeated rows, so a row is meaningful alone.
-* **Classifier**: one call returns document type, buyer or format, language, and candidate references (PO no., SC no., style no., invoice no.) with confidence. Known buyer layouts are matched first by deterministic fingerprints (sheet names, header row) before the model is asked.
+* **Readers** come from `fortunex-docintel` ([§2.2](#22-how-it-becomes-part-of-fortunex-erp)). **Fixed-layout buyer readers run first** and check the document's own totals. The AI reader is used only when no fixed reader recognises the file. Scanned pages go to OCR through the gateway. Excel stays tabular, with header-repeated rows, so a row is meaningful alone.
+* **Classifier**: one call returns document type, buyer or format, language, and candidate references (PO no., SC no., style no., invoice no.) with confidence. Known buyer layouts are recognised first by the Hub's content rules (`detect`) before the model is asked; the model only classifies what they do not recognise.
 * **Extractors** are registered per document type by the owning module: `register_extractor("BUYER_PO", schema=BuyerPOPayload, prompt="mer.buyer_po", mapper=…)`. The schema is a Pydantic model, so the model must return it exactly. The mapper turns the payload into the module's command, for example `CreateSaleOrder`.
-* **Verifier**: a separate call, with a different prompt, scores how well the source supports each extracted field (the Service Desk "support" score, per field). Fields without evidence score 0.
+* **Verifier**: a separate call, with a different prompt, scores how well the source supports each extracted field (the Service Desk "support" score, per field). Fields without evidence score 0. Fixed-layout reads whose totals reconcile need no verifier call.
 * **Master-data matcher**: deterministic plus fuzzy (`pg_trgm`) matching of names to masters (party, style, colour, size, port, currency, HS code). Unmatched values are never auto-created; they become review items ("new colour 'Navy Blazer' — create or map?").
 
 ### 4.3 Agent framework
@@ -156,6 +197,7 @@ An *agent* is a named, versioned task with a goal, allowed tools, a prompt versi
 
 * **Prompt registry** (`ai.prompt`, `ai.prompt_version`): prompts are data, versioned, with an owner, status (`DRAFT → TESTING → APPROVED → RETIRED`) and the evaluation score that justified approval. Code refers to a prompt by key; the active approved version is resolved at run time and recorded on every invocation.
 * **Evaluation sets** (`ai.eval_case`): real Fortunex documents with reviewed correct outputs (taken from accepted drafts, after the reviewer confirms them). A new prompt or model version must reach the current accuracy on the set before approval.
+* **Buyer mappings** start from the Hub's remembered corrections (buyer style → ERP style, PO customer → ERP customer, colours, sizes, terms), migrated per buyer. As in the Hub, they are never used across buyers and never hold prices.
 * **Corrections** are captured per field (`ai.extraction_field.corrected_value`). Recurring corrections generate **proposals** (`ai.learning_proposal`), for example "Buyer X writes colour codes as 'NVY-01'; map to Navy", or a new validation rule. An owner approves or rejects each proposal. Approved mappings feed the matcher and extractor hints. Nothing changes behaviour silently.
 
 ### 4.8 Model gateway, guardrails and AI audit
@@ -222,7 +264,8 @@ For any AI-originated record, the UI and API can answer: *which document, which 
 * financial postings, payments, credit or debit notes, and bank documents;
 * anything sent outside the company (buyer, supplier, bank, forwarder);
 * master data creation (parties, styles) and price or currency changes;
-* deletions and cancellations.
+* deletions and cancellations;
+* every action on the Hub's people-only list (`knowledge/rules/01-people-only-actions.md`): submitting or filling another person's costing stage, approving a style, accepting a vendor invoice, finalising a packing list, booking or departing a shipment, editing a record somebody else made, and the order life cycle's "people decide" steps.
 
 **Promotion rule:** a document type may move from L2 to L3 for a company only after ≥ 200 reviewed drafts over at least 30 days with field accuracy ≥ 99% on required fields, approved by the module owner and recorded in `ai.automation_policy` with the evidence. It falls back to L2 automatically if sampled accuracy drops below the threshold.
 
@@ -342,8 +385,9 @@ Errors use the existing RFC 9457 problem codes, adding `ai_unavailable`, `ai_bud
 | A2 | Gemini **paid tier** (API or Vertex AI in an Asian region) with no-training data terms; free-tier keys are not acceptable for buyer documents | Management, IT | Before the first real document |
 | A3 | Monthly AI budget per company, and who receives the budget alert | Finance, ERP lead | AI Platform Core |
 | A4 | Which shared mailboxes feed intake (for example `po@`, `commercial@`, `accounts@`) and Graph application consent for `Mail.Read` on those mailboxes only (application access policy) | IT, Entra admin | AI Platform Core |
-| A5 | First labelled evaluation set: 30–50 real documents per first document type (buyer POs from the MOZART AI *Buyer Input Formats* folder) with correct outputs confirmed by merchandisers | Merchandising lead | Before the PO-to-Sale-Order extractor |
+| A5 | Evaluation set: start from the Hub's 43 samples and expected outputs, then add 30–50 real documents per document type (buyer POs from the MOZART AI *Buyer Input Formats* folder) with outputs confirmed by merchandisers | Merchandising lead | Before the PO-to-Sale-Order draft |
 | A6 | Whether the IT Service Desk joins the ERP platform later (shared Teams bot, ERP identity) or stays separate | IT lead | After Phase 2 |
+| A7 | Where `fortunex-docintel` lives: a `packages/` folder in this repository, used by the Hub as a pinned dependency (recommended), or its own repository | ERP lead | AI Platform Core |
 
 ---
 
@@ -354,7 +398,7 @@ Errors use the existing RFC 9457 problem codes, adding `ai_unavailable`, `ai_bud
 | 1. Approval Engine | Done | Keeps human-only decisions (P3). Add the `ai.recommendation` card on the approval record when AI Platform Core lands. The engine already publishes `ApprovalStepActivated`, which is the trigger. No schema change |
 | 2. Notification Framework | Next | Adds channels the AI needs: in-app, e-mail (Graph) and Teams (the Service Desk Teams adapter is ported here). The outbox also carries AI events (draft ready, budget alert) |
 | 3. Attachment Management | Planned | Becomes **Attachment & Document Intake**: SHA-256 de-duplication, malware scan, MIME sniffing, Graph mailbox intake, and the `AttachmentStored` event that starts classification |
-| **4. AI Platform Core** | **New** | Reader (ported), model gateway (ported Gemini client, budgets, `ai.invocation`), prompt registry, document types, classify/extract/verify pipeline, `ai.draft` lifecycle and review API, `[AI]` mixin, rules engine skeleton, Document Inbox and review-mode framework in the web app, evaluation harness. First end-to-end document type: **Buyer PO → draft Sale Order**, delivered with the Merchandising Sale Order module |
+| **4. AI Platform Core** | **New** | `fortunex-docintel` extracted from the ERP Automation Hub (recognition, buyer readers, cost sheet, tech pack, shipment and invoice readers, AI reader, sample corpus) plus OCR; model gateway (Gemini client, budgets, `ai.invocation`), prompt registry, document types, classify/extract/verify pipeline, `ai.draft` lifecycle and review API, `[AI]` mixin, rules engine skeleton, Document Inbox and review-mode framework in the web app, evaluation harness. First end-to-end document type: **Buyer PO → draft Sale Order**, using the Hub's existing buyer PO readers, delivered with the Merchandising Sale Order module |
 | 5. Numbering System | Planned | Drafts get no document number; the number is drawn when the module service creates the record on acceptance |
 | 6. Role & Data Scope | Planned | Adds AI permissions: `ai.upload`, `ai.review.<doc_type>`, `ai.manage_prompts`, `ai.manage_automation`, `ai.view_quality`. AI runs with the uploader's scope, or a service identity limited to its mailbox's companies |
 

@@ -17,7 +17,7 @@
 | 8 | [08-ai-native-architecture.md](08-ai-native-architecture.md) | **AI as a core platform layer**: document intake → extraction → rules → AI draft → human review → approval → commit; what the existing AI engine gives us; `[AI]` provenance and `ai` schema; autonomy levels; AI automation analysis per lifecycle step |
 | M1 | [../modules/approval-engine.md](../modules/approval-engine.md) | Approval Engine developer guide: SOP approvals, Day-N deadlines, escalation, how modules submit documents |
 | ADR | [../adr/0001-replace-mozart.md](../adr/0001-replace-mozart.md) | **Fortunex ERP replaces BlueKaktus Mozart**: team-by-team cut-over, Mozart decommissioned in month 6 |
-| ADR | [../adr/0002-ai-native-platform.md](../adr/0002-ai-native-platform.md) | **AI is a native platform layer** (accepted): AI drafts, people review and approve; port the Service Desk building blocks |
+| ADR | [../adr/0002-ai-native-platform.md](../adr/0002-ai-native-platform.md) | **AI is a native platform layer** (accepted): AI drafts, people review and approve; the ERP Automation Hub's readers become a shared `fortunex-docintel` package |
 | D | [../discovery/01-business-discovery.md](../discovery/01-business-discovery.md) | **What Fortunex's own documents say**: trading model, 8 entities, order life cycle F01–F21, SOP approval matrix, timed rules, commercial gates, Mozart status, conflicts |
 
 ## The decisions that shape everything
