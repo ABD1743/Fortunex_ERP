@@ -4,6 +4,7 @@
 [G]  GroupScopedModel   + group_id              → group-level row-level security
 [C]  CompanyScopedModel + company_id            → company-level row-level security
 [SD] SoftDeleteModel    is_deleted, deleted_at, deleted_by
+[AI] AIProvenanceMixin  ai_generated, ai_confidence, ai_reviewed_by/at, ai_draft_id (08 §8.1)
 
 Every concrete model must also set ``db_table`` to its module schema, e.g. ``'core"."location'``
 (helper: :func:`schema_table`).
@@ -152,3 +153,50 @@ class SoftDeleteModel(models.Model):
         self.deleted_at = timezone.now()
         self.deleted_by_id = _actor_id()
         self.save()
+
+
+class AIProvenanceMixin(models.Model):
+    """[AI] provenance column set (AI-native architecture §8.1) for records AI may create or fill.
+
+    ``ai_generated`` is true when the record, or the AI-filled part named by the owning model,
+    came from an AI draft. ``ai_confidence`` is the confidence at acceptance (0–100). The reviewer
+    columns say who accepted it; both are empty for records not reviewed yet or not AI-generated.
+    """
+
+    ai_generated = models.BooleanField(default=False)
+    ai_confidence = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    ai_reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_column="ai_reviewed_by",
+    )
+    ai_reviewed_at = models.DateTimeField(null=True, blank=True)
+    ai_draft_id = models.UUIDField(null=True, blank=True, help_text="ai.draft the record came from")
+
+    class Meta:
+        abstract = True
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(ai_generated=True)
+                | models.Q(
+                    ai_confidence__isnull=True,
+                    ai_reviewed_by__isnull=True,
+                    ai_reviewed_at__isnull=True,
+                    ai_draft_id__isnull=True,
+                ),
+                name="%(app_label)s_%(class)s_ai_unset_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(ai_reviewed_by__isnull=True, ai_reviewed_at__isnull=True)
+                | models.Q(ai_reviewed_by__isnull=False, ai_reviewed_at__isnull=False),
+                name="%(app_label)s_%(class)s_ai_review_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(ai_confidence__isnull=True)
+                | models.Q(ai_confidence__gte=0, ai_confidence__lte=100),
+                name="%(app_label)s_%(class)s_ai_conf_chk",
+            ),
+        ]

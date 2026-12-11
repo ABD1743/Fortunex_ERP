@@ -23,6 +23,13 @@ param entraApiAudiences string
 param webBaseUrl string = ''
 @description('Shared mailbox notification e-mails are sent from; empty disables e-mail')
 param notifyMailbox string = ''
+@description('Blob endpoint of the document storage account')
+param documentAccountUrl string
+param documentContainer string
+@description('Azure AI Document Intelligence endpoint (OCR)')
+param documentOcrEndpoint string
+@description('Intake mailboxes: mailbox=COMPANY,…; empty disables mailbox intake')
+param documentMailboxes string = ''
 
 var apiName = 'ca-${prefix}-api'
 
@@ -64,6 +71,13 @@ var commonEnv = [
   { name: 'EMAIL_SENDER', value: emailEnabled ? 'fortunex.platform.notifications.channels.graph.GraphEmailSender' : '' }
   { name: 'NOTIFY_MAILBOX', value: emailEnabled ? notifyMailbox : '' }
   { name: 'WEB_BASE_URL', value: webBaseUrl }
+  { name: 'DOCUMENT_STORAGE', value: 'azure' }
+  { name: 'DOCUMENT_STORAGE_ACCOUNT_URL', value: documentAccountUrl }
+  { name: 'DOCUMENT_CONTAINER', value: documentContainer }
+  { name: 'DOCUMENT_SCANNER', value: 'defender' }
+  { name: 'DOCUMENT_OCR', value: 'azure' }
+  { name: 'DOCUMENT_OCR_ENDPOINT', value: documentOcrEndpoint }
+  { name: 'DOCUMENT_MAILBOXES', value: documentMailboxes }
 ]
 
 var ownerEnv = concat(commonEnv, [
@@ -147,7 +161,7 @@ resource migrateJob 'Microsoft.App/jobs@2024-03-01' = {
           resources: { cpu: json('0.5'), memory: '1Gi' }
           command: ['/bin/sh', '-c']
           args: [
-            'python manage.py bootstrap_db_roles && python manage.py migrate --noinput && python manage.py bootstrap_db_roles && python manage.py ensure_audit_partitions && python manage.py bootstrap_group && python manage.py seed_approval_policies'
+            'python manage.py bootstrap_db_roles && python manage.py migrate --noinput && python manage.py bootstrap_db_roles && python manage.py ensure_audit_partitions && python manage.py bootstrap_group && python manage.py seed_approval_policies && python manage.py seed_document_types'
           ]
           env: concat(ownerEnv, [{ name: 'DB_APP_PASSWORD', secretRef: 'db-app-password' }])
         }
@@ -242,6 +256,70 @@ resource notifyDispatchJob 'Microsoft.App/jobs@2024-03-01' = if (emailEnabled) {
           image: apiImage
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
           command: ['python', 'manage.py', 'dispatch_notifications']
+          env: ownerEnv
+        }
+      ]
+    }
+  }
+}
+
+// Document processing queue: scan, unpack, read/OCR, classify. Each run polls for 55 s so new
+// uploads are picked up within seconds; jobs are leased with SKIP LOCKED, so overlaps are harmless.
+resource documentJob 'Microsoft.App/jobs@2024-03-01' = {
+  name: 'caj-${prefix}-documents'
+  location: location
+  tags: tags
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identityId}': {} } }
+  properties: {
+    environmentId: environment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      triggerType: 'Schedule'
+      replicaTimeout: 900
+      replicaRetryLimit: 0
+      scheduleTriggerConfig: { cronExpression: '* * * * *', parallelism: 1, replicaCompletionCount: 1 }
+      registries: registries
+      secrets: jobSecrets
+    }
+    template: {
+      containers: [
+        {
+          name: 'documents'
+          image: apiImage
+          // Reading large PDFs and workbooks needs memory; files are spooled to the replica's disk.
+          resources: { cpu: json('1.0'), memory: '2Gi' }
+          command: ['python', 'manage.py', 'process_documents', '--duration', '55']
+          env: ownerEnv
+        }
+      ]
+    }
+  }
+}
+
+// Mailbox intake (Microsoft Graph delta query). Idempotent: an e-mail is taken in once.
+resource mailboxJob 'Microsoft.App/jobs@2024-03-01' = if (!empty(documentMailboxes)) {
+  name: 'caj-${prefix}-mailboxes'
+  location: location
+  tags: tags
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identityId}': {} } }
+  properties: {
+    environmentId: environment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      triggerType: 'Schedule'
+      replicaTimeout: 600
+      replicaRetryLimit: 0
+      scheduleTriggerConfig: { cronExpression: '*/5 * * * *', parallelism: 1, replicaCompletionCount: 1 }
+      registries: registries
+      secrets: jobSecrets
+    }
+    template: {
+      containers: [
+        {
+          name: 'mailboxes'
+          image: apiImage
+          resources: { cpu: json('0.5'), memory: '1Gi' }
+          command: ['python', 'manage.py', 'poll_document_mailboxes']
           env: ownerEnv
         }
       ]

@@ -13,6 +13,8 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-01-01' = {
         name: 'snet-apps'
         properties: {
           addressPrefix: '10.40.0.0/23'
+          // Document storage and Document Intelligence accept traffic from this subnet only.
+          serviceEndpoints: [{ service: 'Microsoft.Storage' }, { service: 'Microsoft.CognitiveServices' }]
           delegations: [
             { name: 'apps', properties: { serviceName: 'Microsoft.App/environments' } }
           ]

@@ -51,4 +51,86 @@ describe("createApiClient", () => {
     const error = (await api.get("/x").catch((e: unknown) => e)) as ApiProblem;
     expect(error.code).toBe("network_error");
   });
+
+  describe("upload", () => {
+    class FakeXhr {
+      static last: FakeXhr;
+      headers: Record<string, string> = {};
+      method = "";
+      url = "";
+      body: unknown;
+      status = 0;
+      statusText = "";
+      responseText = "";
+      responseType = "";
+      upload: { onprogress: ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = {
+        onprogress: null,
+      };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      constructor() {
+        FakeXhr.last = this;
+      }
+      open(method: string, url: string) {
+        this.method = method;
+        this.url = url;
+      }
+      setRequestHeader(name: string, value: string) {
+        this.headers[name] = value;
+      }
+      send(body: unknown) {
+        this.body = body;
+      }
+      abort() {
+        this.onabort?.();
+      }
+      reply(status: number, body: unknown) {
+        this.status = status;
+        this.responseText = JSON.stringify(body);
+        this.onload?.();
+      }
+    }
+    const make = () =>
+      createApiClient({
+        baseUrl: "https://erp.example",
+        getToken: async () => "tok",
+        getCompanyId: () => "c-1",
+        xhrImpl: FakeXhr as unknown as typeof XMLHttpRequest,
+      });
+
+    it("posts the form with token, company and progress", async () => {
+      const progress: number[] = [];
+      const form = new FormData();
+      const pending = make().upload<{ id: string }>("/api/v1/documents/intake", form, { onProgress: (f) => progress.push(f) });
+      await vi.waitFor(() => expect(FakeXhr.last.method).toBe("POST"));
+      const xhr = FakeXhr.last;
+      expect(xhr.url).toBe("https://erp.example/api/v1/documents/intake");
+      expect(xhr.headers.Authorization).toBe("Bearer tok");
+      expect(xhr.headers["X-Company-Id"]).toBe("c-1");
+      expect(xhr.body).toBe(form);
+      xhr.upload.onprogress?.({ lengthComputable: true, loaded: 50, total: 100 });
+      xhr.reply(201, { id: "b-1" });
+      await expect(pending).resolves.toEqual({ id: "b-1" });
+      expect(progress).toEqual([0.5]);
+    });
+
+    it("turns problems and oversized requests into ApiProblem", async () => {
+      const pending = make().upload("/api/v1/documents/intake", new FormData());
+      await vi.waitFor(() => expect(FakeXhr.last.method).toBe("POST"));
+      FakeXhr.last.reply(400, { status: 400, code: "validation_failed", title: "Invalid" });
+      expect(((await pending.catch((e: unknown) => e)) as ApiProblem).code).toBe("validation_failed");
+
+      const big = make().upload("/api/v1/documents/intake", new FormData());
+      await vi.waitFor(() => expect(FakeXhr.last.method).toBe("POST"));
+      FakeXhr.last.status = 413;
+      FakeXhr.last.responseText = "<html>too large</html>";
+      FakeXhr.last.onload?.();
+      expect(((await big.catch((e: unknown) => e)) as ApiProblem).code).toBe("file_too_large");
+    });
+
+    it("builds absolute URLs for browser links", () => {
+      expect(make().url("/api/v1/documents/files/abc")).toBe("https://erp.example/api/v1/documents/files/abc");
+    });
+  });
 });

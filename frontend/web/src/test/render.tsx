@@ -9,11 +9,21 @@ import { theme } from "@/design-system/theme";
 import { ApiContext } from "@/shared/api/apiContext";
 import type { ApiClient } from "@/shared/api/client";
 
-export type FakeApi = ApiClient & { get: ReturnType<typeof vi.fn>; send: ReturnType<typeof vi.fn> };
+export type FakeApi = ApiClient & {
+  get: ReturnType<typeof vi.fn>;
+  send: ReturnType<typeof vi.fn>;
+  upload: ReturnType<typeof vi.fn>;
+};
 
 /** An ApiClient whose GET answers come from a path → body map (query string included). */
-export function fakeApi(routes: Record<string, unknown>, send: (...args: unknown[]) => unknown = () => undefined): FakeApi {
+export function fakeApi(
+  routes: Record<string, unknown>,
+  send: (...args: unknown[]) => unknown = () => undefined,
+  upload: (...args: unknown[]) => unknown = () => undefined,
+): FakeApi {
   return {
+    upload: vi.fn(async (...args: unknown[]) => upload(...args)),
+    url: (path: string) => `https://api.test${path}`,
     get: vi.fn(async (path: string) => {
       if (!(path in routes)) throw new Error(`Unexpected GET ${path}`);
       return routes[path];

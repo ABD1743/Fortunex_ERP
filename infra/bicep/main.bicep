@@ -40,6 +40,9 @@ param webBaseUrl string = ''
 @description('Shared mailbox notification e-mails are sent from (Mail.Send granted to the managed identity). Empty: in-app only.')
 param notifyMailbox string = ''
 
+@description('Intake mailboxes and their company, e.g. po@fortunex.example=FX (Mail.Read granted to the managed identity). Empty: no mailbox intake.')
+param documentMailboxes string = ''
+
 var prefix = 'fx-erp-${environmentName}'
 var compactPrefix = 'fxerp${environmentName}'
 var isProd = environmentName == 'prod'
@@ -109,6 +112,20 @@ module database 'modules/postgres.bicep' = {
   }
 }
 
+module documents 'modules/documents.bicep' = {
+  name: 'documents'
+  params: {
+    prefix: prefix
+    compactPrefix: compactPrefix
+    location: location
+    tags: tags
+    isProd: isProd
+    principalId: identity.outputs.principalId
+    appsSubnetId: network.outputs.appsSubnetId
+    logAnalyticsId: monitoring.outputs.workspaceId
+  }
+}
+
 module apps 'modules/containerapps.bicep' = {
   name: 'containerapps'
   params: {
@@ -132,6 +149,10 @@ module apps 'modules/containerapps.bicep' = {
     entraApiAudiences: entraApiAudiences
     webBaseUrl: webBaseUrl
     notifyMailbox: notifyMailbox
+    documentAccountUrl: documents.outputs.blobAccountUrl
+    documentContainer: documents.outputs.containerName
+    documentOcrEndpoint: documents.outputs.ocrEndpoint
+    documentMailboxes: documentMailboxes
   }
 }
 

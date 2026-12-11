@@ -661,3 +661,39 @@ UNIQUE (notification_id, channel) · CHECK status = `SENT` ⇒ sent_at set · pa
 
 **Jobs.** `manage.py dispatch_notifications`, every minute (owner role): claims due deliveries with `SKIP LOCKED`, one transaction each, sends through Microsoft Graph `sendMail` from the shared mailbox (`NOTIFY_MAILBOX`, managed identity with `Mail.Send` limited by an Exchange application access policy). Retries after 1, 5, 15, 60, 240 minutes (Graph `Retry-After` honoured up to 6 h); `FAILED` after 6 attempts or on a permanent refusal; `SKIPPED` when the recipient is inactive or has no address. `manage.py purge_notifications`, nightly: read notifications after 180 days, unread after 365 days, finished deliveries after 90 days; a notification with a pending delivery is kept.
 
+
+## 7.18 Schema `core` — documents and intake — *implemented (Sprint 1)*
+
+Every file that enters Fortunex ERP — uploaded, mailed to an intake mailbox, or found inside a ZIP or e-mail — becomes a version of a document ([guide](../modules/document-intake.md)). Files are kept **content-addressed** in private Blob storage (`sha256/ab/<sha256>`) and processed by a PostgreSQL queue: malware scan → unpack (ZIP, `.eml`, `.msg`) or read (text, cells, OCR) → classify. Nothing is opened, read or downloaded before the scan says CLEAN.
+
+### core.document_type
+[B][G] · `code varchar(40)` (CHECK `^[A-Z][A-Z0-9_]*$`) · `name varchar(100)` · `description varchar(300)` · `auto_detect bool` (only the classifier's codes may be true) · `is_active bool` · `sort_order smallint`
+UNIQUE (group_id, code). Seeded by `seed_document_types`: Buyer PO, Sales order Excel, Cost sheet, Tech pack, Packing instruction, Factory invoice, Shipment advice, Commercial document, Quality report, Signed contract, Other.
+
+### core.stored_file  (content, shared by hash within the group)
+[B][G] · `sha256 char(64)` (CHECK lower-case hex) · `size_bytes bigint` (CHECK > 0) · `kind` CHECK in (`PDF`,`XLSX`,`XLS`,`DOCX`,`DOC`,`CSV`,`RTF`,`ZIP`,`EML`,`MSG`,`IMAGE`) · `content_type` · `storage_key` · `scan_status` CHECK in (`PENDING`,`CLEAN`,`INFECTED`,`ERROR`) · `scan_engine` · `scan_detail` · `scanned_at` (CHECK set unless PENDING) · `text_status` CHECK in (`PENDING`,`DONE`,`NEEDS_OCR`,`NONE`,`FAILED`) · `text_key` (`derived/<sha256>/text.v1.json`) · `page_count`, `sheet_count`, `char_count`, `ocr_pages` · `read_notes jsonb`
+UNIQUE (group_id, sha256). The same bytes received by two companies of the group are stored, scanned and read once. No file name or owner here: those are company data and live on the version.
+
+### core.document
+[B][C][AI] · `title varchar(200)` · `doc_type_id FK core.document_type NULL` · `type_source` CHECK in (``,`RULES`,`AI`,`USER`) · `type_confidence numeric(5,2)` (0–100) · `status` CHECK in (`ACTIVE`,`ARCHIVED`) · `subject_type varchar(60)`, `subject_id uuid` (the record it belongs to, e.g. a Sale Order; both or neither) · `current_version_id FK core.document_version NULL` · `version_count` · `references jsonb` (`["PO:4501234567", …]` of the current version)
+AI provenance (`AIProvenanceMixin`, ADR-0002): `ai_generated`, `ai_confidence`, `ai_reviewed_by`, `ai_reviewed_at`, `ai_draft_id` with CHECKs: all empty unless AI-generated; reviewer and time together; confidence 0–100.
+INDEX (company_id, created_at DESC) · (company_id, doc_type_id) · (subject_type, subject_id) · partial (company_id) WHERE ai_generated · GIN (references).
+
+### core.document_version
+[B][C] · `document_id FK PROTECT` · `version_no` (UNIQUE per document, CHECK ≥ 1) · `file_id FK core.stored_file PROTECT` · `sha256` · `original_name varchar(200)` (cleaned: no path, no control characters) · `size_bytes` · `kind` · `source` CHECK in (`UPLOAD`,`EMAIL`,`ARCHIVE`,`API`) · `parent_id FK self NULL` (the ZIP or e-mail it came out of) · `comment varchar(500)` · `status` CHECK in (`RECEIVED`,`SCANNING`,`PROCESSING`,`READY`,`NEEDS_REVIEW`,`UNPACKED`,`INFECTED`,`FAILED`) · `status_reason` · `detected_type`, `detected_confidence` · `classification jsonb` (rules version, candidates with scores and reasons) · `references jsonb` · `possible_duplicate_of_id FK self NULL` · `processed_at`
+INDEX (company_id, sha256) — exact duplicates · (document_id, version_no DESC) · (company_id, status) · GIN (references) — possible duplicates.
+
+### core.intake_batch / core.intake_item  (what arrived, and what became of it)
+**intake_batch** [B][C], no audit · `source` · `reference varchar(300)` (Internet message id of an e-mail; partial UNIQUE (company_id, source, reference) WHERE reference ≠ '' so an e-mail is taken in once) · `mailbox`, `sender`, `subject` (context only, never instructions) · `received_at` · `file_count`, `accepted_count`, `duplicate_count`, `rejected_count`.
+**intake_item** [B][C], no audit · `batch_id FK CASCADE` · `parent_id FK self` (a member of an archive) · `original_name` · `size_bytes` · `sha256` · `outcome` CHECK in (`ACCEPTED`,`DUPLICATE`,`REJECTED`) · `reason_code` (stable, e.g. `file_type_not_allowed`, `file_content_mismatch`, `file_encrypted`, `archive_bomb`) · `reason` · `version_id FK NULL` (CHECK set iff ACCEPTED) · `duplicate_of_id FK NULL` (CHECK set iff DUPLICATE).
+
+### core.document_job  (processing queue)
+[B][C], no audit · `version_id FK CASCADE` · `stage` CHECK in (`SCAN`,`UNPACK`,`READ`,`CLASSIFY`) · `status` CHECK in (`PENDING`,`RUNNING`,`DONE`,`FAILED`) · `attempts` · `next_attempt_at` · `lease_until` (CHECK set iff RUNNING) · `started_at` · `finished_at` · `last_error varchar(300)`
+UNIQUE (version_id, stage) — a stage is queued once, so re-running is harmless · partial INDEX (next_attempt_at) WHERE status = 'PENDING' · partial INDEX (lease_until) WHERE status = 'RUNNING'.
+
+### core.document_mailbox
+[B], owner-only · `mailbox varchar(254)` UNIQUE · `company_id FK` · `delta_link text` (Graph delta cursor) · `last_polled_at` · `last_error`.
+
+**RLS.** Company RLS on `document`, `document_version`, `intake_batch`, `intake_item`, `document_job`; group RLS on `document_type` and `stored_file`; `document_mailbox` has RLS enabled and **no policy** (only the owner-role job reads it). The services also filter by the user's companies, so the rule holds under any role.
+
+**Jobs.** `manage.py process_documents` every minute (owner role; keeps polling for 55 s): claims due jobs with `SKIP LOCKED` and a 15-minute lease, does the slow work (download, scan, unpack, read, OCR) **outside** a transaction, then records the result in one short transaction after re-checking the lease. Retries after 1, 5, 15, 60, 240 minutes; `FAILED` after 6 attempts (fail-safe: an unscanned file is never served). A pending Defender verdict is polled every minute for up to 30 minutes. `manage.py poll_document_mailboxes` every 5 minutes (Graph delta query, `Mail.Read` limited by an application access policy). **Events**: `DocumentVersionProcessed`, `DocumentVersionBlocked` — the notification framework (§7.17) tells the uploader when a document needs review or was refused.

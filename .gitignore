@@ -38,3 +38,6 @@ desktop.ini
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Document storage in development (DOCUMENT_STORAGE=local)
+/backend/var/

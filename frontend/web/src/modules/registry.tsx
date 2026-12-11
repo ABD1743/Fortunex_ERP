@@ -1,7 +1,9 @@
 import ApartmentOutlined from "@mui/icons-material/ApartmentOutlined";
+import DescriptionOutlined from "@mui/icons-material/DescriptionOutlined";
 import FactCheckOutlined from "@mui/icons-material/FactCheckOutlined";
 import HomeOutlined from "@mui/icons-material/HomeOutlined";
 import RuleOutlined from "@mui/icons-material/RuleOutlined";
+import UploadFileOutlined from "@mui/icons-material/UploadFileOutlined";
 import type { ReactElement } from "react";
 
 /**
@@ -18,6 +20,13 @@ export interface NavItem {
 export const navItems: NavItem[] = [
   { path: "/", label: "Home", icon: <HomeOutlined fontSize="small" />, group: "Workspace" },
   { path: "/approvals", label: "Approvals", icon: <FactCheckOutlined fontSize="small" />, group: "Workspace" },
+  { path: "/documents", label: "Documents", icon: <DescriptionOutlined fontSize="small" />, group: "Documents" },
+  {
+    path: "/documents/upload",
+    label: "Upload Center",
+    icon: <UploadFileOutlined fontSize="small" />,
+    group: "Documents",
+  },
   {
     path: "/administration/companies",
     label: "Companies",

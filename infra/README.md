@@ -2,7 +2,7 @@
 
 | Path | What |
 |---|---|
-| `bicep/main.bicep` | one environment: VNet, private PostgreSQL 17, Key Vault, Container Registry, managed identity, Container Apps (API + migrate / audit-seal / approval-deadlines / notify-dispatch / maintenance jobs), Static Web App with linked API backend, Log Analytics + Application Insights |
+| `bicep/main.bicep` | one environment: VNet, private PostgreSQL 17, Key Vault, Container Registry, managed identity, Container Apps (API + migrate / audit-seal / approval-deadlines / notify-dispatch / documents / mailboxes / maintenance jobs), document storage (private Blob, Defender for Storage malware scanning) and Azure AI Document Intelligence (OCR), Static Web App with linked API backend, Log Analytics + Application Insights |
 | `bicep/envs/*.bicepparam` | per-environment parameters; secrets are read from pipeline environment variables |
 | `docker/docker-compose.yml` | local PostgreSQL |
 
@@ -29,8 +29,22 @@
 
    Then set `FX_NOTIFY_MAILBOX` and `FX_WEB_BASE_URL` (the https address of the web app) and deploy:
    the template turns on the Graph sender and adds the `notify-dispatch` job (every minute).
+6. Documents. The template creates a private storage account (no shared keys, reachable only from
+   the apps subnet and Defender's scanner), the `documents` container, **Defender for Storage
+   malware scanning on upload** (capped at 500 GB a month; billed per GB scanned), and an Azure AI
+   Document Intelligence account for OCR (Entra-only). The managed identity gets a custom role
+   limited to read/write/delete blobs and read their index tags, and *Cognitive Services User*.
+   The deploying identity therefore needs *User Access Administrator* (or *Owner*) on the resource
+   group, and the subscription must allow Defender for Storage. The `documents` job runs every minute.
+7. Mailbox intake (optional). An Exchange and Entra administrator creates or chooses the intake
+   mailboxes (e.g. `po@`, `commercial@`), grants the managed identity the Graph application
+   permission `Mail.Read` (admin consent), and limits it to those mailboxes with an application
+   access policy, exactly as in step 5. Then set `FX_DOCUMENT_MAILBOXES`
+   (`po@fortunex.example=FX,commercial@fortunex.example=FX`) and deploy: the template adds the
+   `mailboxes` job (every 5 minutes). Sender, subject and body are kept as context only.
 
-Before production (W4): Azure Front Door with WAF and custom domain, Key Vault private endpoint,
+Before production (W4): Azure Front Door with WAF and custom domain (allow 250 MB request bodies on
+the upload route), Key Vault and Storage private endpoints,
 PostgreSQL Entra-only authentication with managed identity, read replica for reporting.
 
 The Bicep files are compiled and linted by CI (`infra` job); they have not yet been deployed.

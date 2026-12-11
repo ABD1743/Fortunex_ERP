@@ -8,6 +8,7 @@ api_v1 = [
     path("tenancy/", include("fortunex.platform.tenancy.api.urls")),
     path("approvals/", include("fortunex.platform.approvals.api.urls")),
     path("notifications/", include("fortunex.platform.notifications.api.urls")),
+    path("documents/", include("fortunex.platform.documents.api.urls")),
 ]
 
 urlpatterns = [

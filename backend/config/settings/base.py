@@ -32,6 +32,7 @@ INSTALLED_APPS = [
     "fortunex.platform.observability",
     "fortunex.platform.approvals",
     "fortunex.platform.notifications",
+    "fortunex.platform.documents",
 ]
 
 MIDDLEWARE = [
@@ -80,7 +81,9 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
-DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # large files go straight to Blob storage via SAS
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # form fields only; uploaded files are streamed to disk
+FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024  # larger uploads are spooled to a temporary file
+DATA_UPLOAD_MAX_NUMBER_FILES = 20
 
 # --- Microsoft Entra ID (single sign-on) ----------------------------------------------------------
 ENTRA_TENANT_ID = env.str("ENTRA_TENANT_ID")
@@ -126,6 +129,16 @@ SPECTACULAR_SETTINGS: dict[str, Any] = {
         "NotificationCategoryEnum": "fortunex.platform.notifications.models.CATEGORY_CHOICES",
         "NotificationChannelEnum": "fortunex.platform.notifications.models.CHANNEL_CHOICES",
         "NotificationDeliveryStatusEnum": "fortunex.platform.notifications.models.DELIVERY_STATUS_CHOICES",
+        "DocumentSourceEnum": "fortunex.platform.documents.models.SOURCE_CHOICES",
+        "IntakeOutcomeEnum": "fortunex.platform.documents.models.OUTCOME_CHOICES",
+        "ScanStatusEnum": "fortunex.platform.documents.models.SCAN_STATUS_CHOICES",
+        "TextStatusEnum": "fortunex.platform.documents.models.TEXT_STATUS_CHOICES",
+        "DocumentVersionStatusEnum": "fortunex.platform.documents.models.VERSION_STATUS_CHOICES",
+        "DocumentStatusEnum": "fortunex.platform.documents.models.DOCUMENT_STATUS_CHOICES",
+        "TypeSourceEnum": "fortunex.platform.documents.models.TYPE_SOURCE_CHOICES",
+        "DocumentStageEnum": "fortunex.platform.documents.models.STAGE_CHOICES",
+        "DocumentJobStatusEnum": "fortunex.platform.documents.models.JOB_STATUS_CHOICES",
+        "FileKindEnum": "fortunex.platform.documents.models.FILE_KIND_CHOICES",
     },
 }
 
@@ -171,4 +184,22 @@ FORTUNEX: dict[str, Any] = {
     "WEB_BASE_URL": env.str("WEB_BASE_URL", "http://localhost:5173"),
     # Deliveries handled per run of dispatch_notifications.
     "NOTIFY_DISPATCH_BATCH": env.int("NOTIFY_DISPATCH_BATCH", 200),
+    # Documents: where files are kept ("local" folder for development, "azure" Blob storage).
+    "DOCUMENT_STORAGE": env.str("DOCUMENT_STORAGE", "local"),
+    "DOCUMENT_LOCAL_ROOT": env.str("DOCUMENT_LOCAL_ROOT", ""),
+    "DOCUMENT_STORAGE_ACCOUNT_URL": env.str("DOCUMENT_STORAGE_ACCOUNT_URL", ""),
+    "DOCUMENT_CONTAINER": env.str("DOCUMENT_CONTAINER", "documents"),
+    # Malware scanner: "defender" (Defender for Storage), "clamd" or "none" (development only).
+    "DOCUMENT_SCANNER": env.str("DOCUMENT_SCANNER", "none"),
+    "CLAMD_HOST": env.str("CLAMD_HOST", "localhost"),
+    "CLAMD_PORT": env.int("CLAMD_PORT", 3310),
+    # OCR for images and scanned pages: "azure" (Document Intelligence) or "none".
+    "DOCUMENT_OCR": env.str("DOCUMENT_OCR", "none"),
+    "DOCUMENT_OCR_ENDPOINT": env.str("DOCUMENT_OCR_ENDPOINT", ""),
+    # Largest accepted file, in MB.
+    "DOCUMENT_MAX_FILE_MB": env.int("DOCUMENT_MAX_FILE_MB", 100),
+    # Largest upload request (all files together), in MB: bounds the API container's temporary disk.
+    "DOCUMENT_MAX_REQUEST_MB": env.int("DOCUMENT_MAX_REQUEST_MB", 250),
+    # Shared mailboxes read for attachments: "mailbox@domain=COMPANY_CODE,…"; empty: off.
+    "DOCUMENT_MAILBOXES": env.str("DOCUMENT_MAILBOXES", ""),
 }

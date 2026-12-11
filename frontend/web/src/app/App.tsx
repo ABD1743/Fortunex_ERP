@@ -10,6 +10,10 @@ import { ApprovalPoliciesPage } from "@/modules/administration/ApprovalPoliciesP
 import { CompaniesPage } from "@/modules/administration/CompaniesPage";
 import { ApprovalRequestPage } from "@/modules/approvals/ApprovalRequestPage";
 import { ApprovalsPage } from "@/modules/approvals/ApprovalsPage";
+import { DocumentDetailPage } from "@/modules/documents/DocumentDetailPage";
+import { DocumentsPage } from "@/modules/documents/DocumentsPage";
+import { ProcessingQueuePage } from "@/modules/documents/ProcessingQueuePage";
+import { UploadCenterPage } from "@/modules/documents/UploadCenterPage";
 import { NotificationSettingsPage } from "@/modules/notifications/NotificationSettingsPage";
 import { NotificationsPage } from "@/modules/notifications/NotificationsPage";
 import { HomePage } from "@/modules/home/HomePage";
@@ -29,6 +33,10 @@ const router = createBrowserRouter([
       { index: true, element: <HomePage /> },
       { path: "approvals", element: <ApprovalsPage /> },
       { path: "approvals/:requestId", element: <ApprovalRequestPage /> },
+      { path: "documents", element: <DocumentsPage /> },
+      { path: "documents/upload", element: <UploadCenterPage /> },
+      { path: "documents/queue", element: <ProcessingQueuePage /> },
+      { path: "documents/:documentId", element: <DocumentDetailPage /> },
       { path: "notifications", element: <NotificationsPage /> },
       { path: "settings/notifications", element: <NotificationSettingsPage /> },
       { path: "administration/companies", element: <CompaniesPage /> },

@@ -50,6 +50,10 @@ exclude = ["migrations/", "\\.venv/"]
 module = "fortunex.shared_kernel.domain.*"
 disallow_untyped_defs = true   # the domain layer is fully typed
 
+[[tool.mypy.overrides]]
+module = ["openpyxl.*", "xlrd.*", "olefile.*"]   # file readers without type stubs
+ignore_missing_imports = true
+
 [tool.django-stubs]
 django_settings_module = "config.settings.test"
 
@@ -73,6 +77,7 @@ source_modules = [
   "fortunex.shared_kernel.domain",
   "fortunex.platform.approvals.domain",
   "fortunex.platform.notifications.domain",
+  "fortunex.platform.documents.domain",
 ]
 forbidden_modules = ["django", "rest_framework", "psycopg"]
 
@@ -90,6 +95,7 @@ source_modules = [
   "fortunex.platform.observability",
   "fortunex.platform.approvals",
   "fortunex.platform.notifications",
+  "fortunex.platform.documents",
 ]
 forbidden_modules = ["fortunex.modules"]
 
@@ -97,4 +103,22 @@ forbidden_modules = ["fortunex.modules"]
 name = "Notifications are generic: producers depend on them, never the reverse"
 type = "forbidden"
 source_modules = ["fortunex.platform.notifications"]
-forbidden_modules = ["fortunex.platform.approvals"]
+forbidden_modules = ["fortunex.platform.approvals", "fortunex.platform.documents"]
+
+[[tool.importlinter.contracts]]
+name = "File handling (readers, containers, scanners, OCR, storage) knows nothing of the ERP"
+type = "forbidden"
+source_modules = [
+  "fortunex.platform.documents.reading",
+  "fortunex.platform.documents.scanning",
+  "fortunex.platform.documents.ocr",
+  "fortunex.platform.documents.storage",
+]
+forbidden_modules = [
+  "fortunex.platform.documents.models",
+  "fortunex.platform.documents.intake",
+  "fortunex.platform.documents.pipeline",
+  "fortunex.platform.documents.services",
+  "fortunex.platform.documents.api",
+  "rest_framework",
+]

@@ -15,6 +15,7 @@ only supported database (schemas, row-level security, partitioning).
 | `fortunex/platform/observability/` | correlation ids, JSON logs, health probes |
 | `fortunex/platform/approvals/` | SOP approval engine: policies, requests, Day-N deadlines, reminders and escalation ([guide](../docs/modules/approval-engine.md)) |
 | `fortunex/platform/notifications/` | notification types, in-app inbox, e-mail preferences, e-mail outbox sent through Microsoft Graph ([guide](../docs/modules/notification-framework.md)) |
+| `fortunex/platform/documents/` | Attachment & Document Intake: upload and mailbox intake, content-addressed Blob storage, malware scan, ZIP / e-mail unpacking, readers and OCR, rule-based classification, processing queue, signed downloads ([guide](../docs/modules/document-intake.md)) |
 | `fortunex/modules/` | business modules (merchandising, sourcing… from week 2) |
 
 ## How a request is secured
@@ -64,6 +65,9 @@ API docs: http://localhost:8000/api/docs/ (development settings only allow anony
 | `bootstrap_group` | every deployment; idempotent seed of Fortunex entities |
 | `provision_user` | grant a person access to companies |
 | `seed_approval_policies` | every deployment; creates missing SOP approval policies (`--reset` restores SOP values) |
+| `seed_document_types` | every deployment; creates missing standard document types (`--reset` restores standard names) |
+| `process_documents` | every minute; works the document queue (scan, unpack, read/OCR, classify) for up to 55 s. Locally: `process_documents --duration 0` after an upload |
+| `poll_document_mailboxes` | every 5 minutes when `DOCUMENT_MAILBOXES` is set; takes in e-mail attachments |
 | `seal_audit_log` | every minute |
 | `process_approval_deadlines` | every 15 minutes; approval reminders and escalations (rule R41) |
 | `dispatch_notifications` | every minute when e-mail is on; sends due notification e-mails, retries failures |
@@ -79,4 +83,18 @@ Notifications always appear in the app. E-mail is off until `EMAIL_SENDER` is se
 | `NOTIFY_MAILBOX` | shared mailbox the e-mails come from, e.g. `erp-notifications@…` (Graph sender only) |
 | `WEB_BASE_URL` | web app address used in e-mail links; must be `https://` in production |
 | `NOTIFY_DISPATCH_BATCH` | deliveries per run of `dispatch_notifications` (default 200) |
+
+### Document settings
+
+Development needs none of these: files go to `backend/var/documents/` (git-ignored), are marked clean without scanning, and scanned pages are listed as needing OCR. Production refuses to start with `DOCUMENT_SCANNER=none` or local storage.
+
+| Variable | Value |
+|---|---|
+| `DOCUMENT_STORAGE` | `local` (default) or `azure` |
+| `DOCUMENT_LOCAL_ROOT` | folder for `local` storage (default `backend/var/documents`) |
+| `DOCUMENT_STORAGE_ACCOUNT_URL`, `DOCUMENT_CONTAINER` | Blob account (`https://<account>.blob.core.windows.net`) and private container (default `documents`); access by managed identity |
+| `DOCUMENT_SCANNER` | `defender` (Defender for Storage malware scanning, Azure), `clamd` (with `CLAMD_HOST`, `CLAMD_PORT`), or `none` (development only) |
+| `DOCUMENT_OCR`, `DOCUMENT_OCR_ENDPOINT` | `azure` with the Azure AI Document Intelligence endpoint, or `none` |
+| `DOCUMENT_MAX_FILE_MB` | largest accepted file (default 100) |
+| `DOCUMENT_MAILBOXES` | intake mailboxes and their company: `po@fortunex.example=FX,commercial@fortunex.example=FX`; empty = off |
 
