@@ -114,15 +114,15 @@ Per company, as v0.9: `code` (`2026-27`), dates, `status` (`OPEN`/`CLOSED`); per
 ### Global (seeded, no tenant column)
 | Table | Key | Columns |
 |---|---|---|
-| core.currency | `code char(3)` | name, symbol, minor_units |
-| core.country | `code char(2)` | name, iso3 |
+| core.currency | uuid, `code char(3)` UNIQUE | name, symbol, minor_units (0–4), `is_active` — ISO 4217, 32 seeded, 11 active (USD, EUR, GBP, HKD, AED, BDT, INR, CNY, CAD, MXN, CLP); FKs use the code. RLS: everyone reads, the application may update (switch on), never insert or delete |
+| core.country | uuid, `code char(2)` UNIQUE | name — ISO 3166-1, 249 seeded from the pinned `tzdata` package; read-only for the application (SELECT policy only) |
 | core.port | uuid | `unlocode varchar(5)` UNIQUE, name, country_code, port_type (`SEA`,`AIR`,`LAND`,`MULTI`) |
 | core.uom | `code varchar(10)` | name, uom_class, decimals — PCS, DZN, SET, PACK, PAIR, MTR, YDS, KG, LBS, GROSS, CONE, ROLL, CTN, SQM |
 | core.uom_conversion | uuid | from_uom, to_uom, factor |
 | core.incoterm | `code varchar(3)` | name, version |
 
 ### core.exchange_rate
-[B][G] · `from_currency` · `to_currency` · `rate_date` · `rate_type` (`SPOT`,`BANK_BUY`,`BANK_SELL`,`BUDGET`) · `rate` CHECK > 0 · `source` · UNIQUE (group_id, from, to, rate_date, rate_type)
+[B][G] · `from_currency` · `to_currency` (FKs to active currencies; CHECK different) · `rate_date` · `rate_type` (`SPOT`,`BANK_BUY`,`BANK_SELL`,`BUDGET`) · `rate numeric(20,8)` CHECK > 0 (1 from = rate to) · `source` · UNIQUE (group_id, from, to, rate_date, rate_type) · *implemented*: the lookup takes the latest rate on or before a date and inverts the opposite pair when only that exists
 
 ### core.price_term
 [B][G][A] · `code` (`FOB`,`DDP`,`LDP`,`FCA`,`CIF`) · `name` · `fortunex_handles_import bool` (true for DDP/LDP → ISF, broker, trucker in M2)
@@ -141,7 +141,7 @@ Per company, as v0.9: `code` (`2026-27`), dates, `status` (`OPEN`/`CLOSED`); per
 *The 38 existing strings are mapped one by one during migration; unmapped strings block go-live of that party.*
 
 ### core.season
-[B][G][A] · `code` (`SS26`, `S1-26`, `C3A-25`, `HO25`, `FYE2028`) · `name` · `season_type` CHECK in (`SPRING`,`SUMMER`,`FALL`,`WINTER`,`HOLIDAY`,`BUYER_CYCLE`,`YEAR`) · `year smallint` · `buyer_party_id FK NULL` (buyer calendar) · `sequence` · UNIQUE (group_id, code)
+[B][G][A] · `code varchar(20)` CHECK `^[A-Z0-9][A-Z0-9-]{1,19}$` (`SS26`, `S1-26`, `C3A-25`, `HO25`, `FYE2028`) · `name` · `season_type` CHECK in (`SPRING`,`SUMMER`,`FALL`,`WINTER`,`HOLIDAY`,`BUYER_CYCLE`,`YEAR`) · `year smallint` CHECK 2000–2100 · `buyer_id FK core.party NULL` (buyer calendar; must be an active customer) · `start_date`, `end_date` CHECK end ≥ start · `sequence` · `is_active` (open for new orders) · UNIQUE (group_id, code) · *implemented ([guide](../modules/master-data.md))*
 
 ### core.product_category / core.garment_type
 [B][G][A] · tree of categories (`APPAREL › TOPS › KNIT_TOPS`…) with `hs_chapter varchar(4)`; garment types (`T_SHIRT`, `POLO`, `SHIRT`, `SWEATER`, `DENIM_PANT`…) as a flat list.
@@ -158,33 +158,42 @@ As v0.9: `size_range(code e.g. A-XXS-5XL, name)`, `size(size_range_id, size_code
 ### core.delay_reason
 [B][G][A] · `code` · `name` · `category` (`BUYER`,`FACTORY`,`SUPPLIER`,`INTERNAL`,`LOGISTICS`,`FORCE_MAJEURE`)
 
-### core.party
-[B][G][SD][X]
+### core.party  *(implemented, [guide](../modules/master-data.md))*
+[B][G][AI] — buyers, brands, end customers, factories, suppliers and service providers are **roles** of one party. Never deleted, so no [SD]: the status keeps the history. [X] is added with custom fields.
 | Column | Type | Rules |
 |---|---|---|
-| code | varchar(8) | **stable short code**, UNIQUE (group_id, code) **including deleted** (never reused); CHECK `^[A-Z0-9]{2,8}$` |
-| name | name | NOT NULL; trigram index; CHECK name does not look like an address (no leading digits + comma pattern) — soft rule in domain |
+| code | varchar(8) | **stable short code**, UNIQUE (group_id, code) over all rows (never reused, also after rejection or merge); CHECK `^[A-Z0-9]{2,8}$`; frozen once the party leaves DRAFT |
+| name | varchar(200) | NOT NULL, not blank (CHECK); GIN trigram index (`pg_trgm`); not address-like (domain rule) |
+| name_key | varchar(200) | normalised name (case, accents, punctuation, legal suffixes removed) for the duplicate check; indexed with group_id |
 | short_name | varchar(60) | |
-| business_scope | varchar(15) | CHECK in (`INTERNATIONAL`,`DOMESTIC`) — domestic = Bangladesh |
-| country_code | char(2) FK | NOT NULL |
-| tax_ids | jsonb | `{BIN, TIN, VAT, EIN, TRN}` as applicable |
-| default_currency | char(3) | default USD |
-| default_payment_term_id | uuid FK core.payment_term | |
-| default_price_term | code FK core.price_term | |
-| parent_party_id | uuid FK core.party | group/parent company |
+| business_scope | varchar(15) | CHECK in (`INTERNATIONAL`,`DOMESTIC`); CHECK DOMESTIC ⇒ country BD |
+| country_code | char(2) FK core.country | NOT NULL |
+| tax_ids | jsonb | `{BIN, TIN, VAT, EIN, TRN, GST, IEC}`; a shared tax id counts as a duplicate |
+| default_currency | char(3) FK core.currency | must be active |
+| default_payment_term_id / default_price_term | | *added with the Terms masters* |
+| parent_party_id | uuid FK core.party | parent company, or the **owner of a brand** (a customer / end customer); no self-reference (CHECK), no cycles (service) |
 | is_related_party | bool | Simba Fashions, Fortunex USA Corp… |
-| status | varchar(20) | CHECK in (`PENDING_APPROVAL`,`ACTIVE`,`ON_HOLD`,`BLOCKED`,`MERGED`) |
-| merged_into_party_id | uuid FK core.party | set when status = MERGED (de-duplication keeps history) |
-| approved_by, approved_at | | approval by Commercial / ERP admin |
+| website, notes | varchar | |
+| status | varchar(20) | CHECK in (`DRAFT`,`PENDING_APPROVAL`,`ACTIVE`,`ON_HOLD`,`BLOCKED`,`REJECTED`,`MERGED`) |
+| status_reason | varchar(300) | why on hold / blocked / merged / returned |
+| merged_into_id | uuid FK core.party | CHECK set ⇔ status MERGED; not itself |
+| approved_by, approved_at | | set by the approval engine handler (policy `PARTY`); CHECK both or neither |
+| [AI] | | `ai_generated`, `ai_confidence`, `ai_reviewed_by/at`, `ai_draft_id` — AI drafts a party from a document; approval marks it reviewed |
 
 ### core.party_role
 [B][G] · `party_id` · `role` CHECK in (`CUSTOMER`,`BRAND`,`END_CUSTOMER`,`FACTORY`,`MATERIAL_SUPPLIER`,`FORWARDER`,`CARRIER`,`CUSTOMS_BROKER`,`TRUCKER`,`CFS`,`BANK`,`TEST_LAB`,`INSPECTION_AGENCY`,`COURIER`) · UNIQUE (party_id, role)
 
 ### core.party_company
-[B][G][A] · `party_id` · `company_id` · `default_business_team_id FK NULL` · UNIQUE (party_id, company_id)
+[B][G] · `party_id` · `company_id` · UNIQUE (party_id, company_id). `default_business_team_id` follows with business teams.
 
-### core.party_address / core.party_contact / core.party_bank_account
-As v0.9 (address types `BILLING`,`SHIPPING`,`FACTORY`,`OFFICE`,`NOTIFY`,`WAREHOUSE_DC`). Contacts carry `receives_documents`. Party bank accounts (factories' banks, up to two on an SC) carry SWIFT and masked/encrypted account numbers.
+### core.party_address / core.party_contact
+[B][G] · address: `address_type` CHECK in (`BILLING`,`SHIPPING`,`FACTORY`,`OFFICE`,`NOTIFY`,`WAREHOUSE_DC`), `label` (e.g. "DC 6094"), line1 and city required (CHECK), line2, state, postal_code, `country_code FK`, `is_default` — partial UNIQUE (party, address_type) WHERE is_default. Contact: name (CHECK not blank), job_title, email, phone, `receives_documents` (needs an e-mail), `is_primary` — partial UNIQUE (party) WHERE is_primary.
+
+### core.factory_profile / core.factory_certification / core.supplier_profile
+[B][G] · factory profile (1:1): `capabilities text[]` CHECK ⊆ (`WOVEN`,`KNIT`,`SWEATER`,`DENIM`,`OUTERWEAR`,`SWIMWEAR`,`INTIMATES`,`SPORTSWEAR`,`WORKWEAR`,`KIDSWEAR`,`HOME_TEXTILE`,`ACCESSORIES`,`PRINTING`,`EMBROIDERY`,`WASHING`,`DYEING`), `monthly_capacity_pcs` CHECK 1–10,000,000, `sewing_lines`, `employee_count`, notes. Certification: `cert_type` CHECK in (`AMFORI_BSCI`,`SEDEX_SMETA`,`WRAP`,`FCCA`,`BETTER_WORK`,`HIGG_FEM`,`HIGG_FSLM`,`OEKO_TEX`,`GOTS`,`OCS`,`GRS`,`BCI`,`ISO_9001`,`ISO_14001`,`RSC`,`NIRAPON`,`OTHER`), certificate_no, issued_by, `valid_from`, `valid_until` CHECK until ≥ from, UNIQUE (party, cert_type, certificate_no), index (group, valid_until) for expiry. Supplier profile (1:1): `material_categories text[]` CHECK ⊆ (`FABRIC`,`YARN`,`TRIMS`,`ZIPPER`,`LABEL`,`THREAD`,`PACKING`,`ACCESSORIES`,`CHEMICAL`), `lead_time_days` CHECK ≤ 365, minimum_order, notes.
+
+### core.party_bank_account
+As v0.9: factories' banks (up to two on an SC) with SWIFT and **encrypted** account numbers (Key Vault keys). Built with the Sales Contract (P2.5).
 
 ### core.numbering_series / core.numbering_counter
 [B][G]

@@ -107,6 +107,8 @@ Every lifecycle step needs approvals, numbers, documents and alerts. Build these
 
 **Done when:** Commercial signs off the cleaned party list. Every party used by an open SC has a code and a structured payment term.
 
+**Progress (2026-12-11):** first part **done** — Party (buyers, brands, suppliers, factories and the other roles) with approval before ACTIVE (policy `PARTY`), duplicate check (name key, trigram similarity, tax id) with audited confirmation, hold / block / merge, address book, contacts, factory profile and compliance certificates, supplier profile; seasons with buyer calendars; ISO currencies and countries, group exchange rates; API and six screens. [Developer guide](../modules/master-data.md), DB [§7.4](06-mvp-database-design.md#74-schema-core--reference-data-and-masters). Still to build: payment / price terms, colours, sizes, UoM, categories, HS & duty, business teams, party bank accounts (with the SC), administration screens, Mozart party import.
+
 ### P2.3 Sale Order — Sprint 2
 
 | Lifecycle step | What to build |
@@ -318,6 +320,7 @@ Delivery order for Sprint 1, one module at a time: (1) Approval Engine → (2) N
 | **AI Platform Core** | **Next** (new) | — | `fortunex-docintel` extracted from the ERP Automation Hub (buyer PO, cost sheet, tech pack, shipment and invoice readers) plus OCR, Gemini gateway, prompt registry, classify/extract/verify, `ai.draft` review API, `[AI]` mixin, rules engine skeleton, Document Inbox and review mode. First document type, Buyer PO → draft Sale Order, ships with the Sale Order module |
 | Numbering System | Planned | 5 | Drafts get no number; it is drawn when a draft is accepted |
 | Role & Data Scope Management | Planned | 1, 2 | Provides the `ApproverDirectory` and the permission checker the approval engine already calls, plus the AI permissions (`ai.review.<doc_type>`, `ai.manage_automation`, …) |
+| *Master Data (P2.2, parallel)* | *First part done* (2026-12-11) | 8 (masters part) | Buyers, brands, suppliers, factories, seasons, currencies — see P2.2 above |
 
 ---
 

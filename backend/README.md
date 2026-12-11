@@ -16,7 +16,8 @@ only supported database (schemas, row-level security, partitioning).
 | `fortunex/platform/approvals/` | SOP approval engine: policies, requests, Day-N deadlines, reminders and escalation ([guide](../docs/modules/approval-engine.md)) |
 | `fortunex/platform/notifications/` | notification types, in-app inbox, e-mail preferences, e-mail outbox sent through Microsoft Graph ([guide](../docs/modules/notification-framework.md)) |
 | `fortunex/platform/documents/` | Attachment & Document Intake: upload and mailbox intake, content-addressed Blob storage, malware scan, ZIP / e-mail unpacking, readers and OCR, rule-based classification, processing queue, signed downloads ([guide](../docs/modules/document-intake.md)) |
-| `fortunex/modules/` | business modules (merchandising, sourcing… from week 2) |
+| `fortunex/modules/masters/` | Master data: parties (buyers, brands, suppliers, factories …) with approval, duplicate check and profiles; seasons; ISO currencies and countries; exchange rates. Other modules use only `masters.public` ([guide](../docs/modules/master-data.md)) |
+| `fortunex/modules/` | further business modules (merchandising, sourcing …) |
 
 ## How a request is secured
 

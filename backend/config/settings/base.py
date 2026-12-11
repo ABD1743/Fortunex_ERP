@@ -22,6 +22,7 @@ ALLOWED_HOSTS: list[str] = env.list("DJANGO_ALLOWED_HOSTS", default=[])
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "django.contrib.auth",  # needed by AbstractBaseUser; Fortunex RBAC lives in identity
+    "django.contrib.postgres",  # trigram lookups (party duplicate check)
     "rest_framework",
     "drf_spectacular",
     # Shared kernel and platform
@@ -33,6 +34,8 @@ INSTALLED_APPS = [
     "fortunex.platform.approvals",
     "fortunex.platform.notifications",
     "fortunex.platform.documents",
+    # Business modules
+    "fortunex.modules.masters",
 ]
 
 MIDDLEWARE = [
@@ -134,6 +137,14 @@ SPECTACULAR_SETTINGS: dict[str, Any] = {
         "ScanStatusEnum": "fortunex.platform.documents.models.SCAN_STATUS_CHOICES",
         "TextStatusEnum": "fortunex.platform.documents.models.TEXT_STATUS_CHOICES",
         "DocumentVersionStatusEnum": "fortunex.platform.documents.models.VERSION_STATUS_CHOICES",
+        "PartyRoleEnum": "fortunex.modules.masters.models.ROLE_CHOICES",
+        "PartyStatusEnum": "fortunex.modules.masters.models.PARTY_STATUS_CHOICES",
+        "PartyManualStatusEnum": "fortunex.modules.masters.models.MANUAL_STATUS_CHOICES",
+        "BusinessScopeEnum": "fortunex.modules.masters.models.SCOPE_CHOICES",
+        "AddressTypeEnum": "fortunex.modules.masters.models.ADDRESS_TYPE_CHOICES",
+        "CertificationTypeEnum": "fortunex.modules.masters.models.CERTIFICATION_CHOICES",
+        "SeasonTypeEnum": "fortunex.modules.masters.models.SEASON_TYPE_CHOICES",
+        "RateTypeEnum": "fortunex.modules.masters.models.RATE_TYPE_CHOICES",
         "DocumentStatusEnum": "fortunex.platform.documents.models.DOCUMENT_STATUS_CHOICES",
         "TypeSourceEnum": "fortunex.platform.documents.models.TYPE_SOURCE_CHOICES",
         "DocumentStageEnum": "fortunex.platform.documents.models.STAGE_CHOICES",

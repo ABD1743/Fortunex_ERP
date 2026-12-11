@@ -16,7 +16,8 @@
    `-p apiImage=mcr.microsoft.com/k8se/quickstart:latest`. Then build/push `backend/Dockerfile`
    to the registry and deploy again with the real tag.
 4. Start the migrate job (`az containerapp job start -n <migrateJobName> -g <rg>`) before every
-   new API revision.
+   new API revision. The migrations create the `pg_trgm` extension (party duplicate check);
+   the template allow-lists it on the server (`azure.extensions`).
 5. Notification e-mail (optional; notifications stay in-app without it). An Exchange and Entra
    administrator:
    - creates a shared mailbox for ERP notifications (no licence needed);

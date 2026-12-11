@@ -14,6 +14,11 @@ import { DocumentDetailPage } from "@/modules/documents/DocumentDetailPage";
 import { DocumentsPage } from "@/modules/documents/DocumentsPage";
 import { ProcessingQueuePage } from "@/modules/documents/ProcessingQueuePage";
 import { UploadCenterPage } from "@/modules/documents/UploadCenterPage";
+import { CurrenciesPage } from "@/modules/masters/CurrenciesPage";
+import { PARTY_KINDS } from "@/modules/masters/format";
+import { PartyDetailPage } from "@/modules/masters/PartyDetailPage";
+import { PartyListPage } from "@/modules/masters/PartyListPage";
+import { SeasonsPage } from "@/modules/masters/SeasonsPage";
 import { NotificationSettingsPage } from "@/modules/notifications/NotificationSettingsPage";
 import { NotificationsPage } from "@/modules/notifications/NotificationsPage";
 import { HomePage } from "@/modules/home/HomePage";
@@ -37,6 +42,10 @@ const router = createBrowserRouter([
       { path: "documents/upload", element: <UploadCenterPage /> },
       { path: "documents/queue", element: <ProcessingQueuePage /> },
       { path: "documents/:documentId", element: <DocumentDetailPage /> },
+      ...PARTY_KINDS.map((kind) => ({ path: kind.path.slice(1), element: <PartyListPage key={kind.role} kind={kind} /> })),
+      { path: "masters/parties/:partyId", element: <PartyDetailPage /> },
+      { path: "masters/seasons", element: <SeasonsPage /> },
+      { path: "masters/currencies", element: <CurrenciesPage /> },
       { path: "notifications", element: <NotificationsPage /> },
       { path: "settings/notifications", element: <NotificationSettingsPage /> },
       { path: "administration/companies", element: <CompaniesPage /> },
