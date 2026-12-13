@@ -16,6 +16,9 @@ only supported database (schemas, row-level security, partitioning).
 | `fortunex/platform/approvals/` | SOP approval engine: policies, requests, Day-N deadlines, reminders and escalation ([guide](../docs/modules/approval-engine.md)) |
 | `fortunex/platform/notifications/` | notification types, in-app inbox, e-mail preferences, e-mail outbox sent through Microsoft Graph ([guide](../docs/modules/notification-framework.md)) |
 | `fortunex/platform/documents/` | Attachment & Document Intake: upload and mailbox intake, content-addressed Blob storage, malware scan, ZIP / e-mail unpacking, readers and OCR, rule-based classification, processing queue, signed downloads ([guide](../docs/modules/document-intake.md)) |
+| `fortunex/docintel/` | the ERP Automation Hub's engine, free of Django: document recognition, layout readers, JSON Schemas, prompts, evidence |
+| `fortunex/platform/rules/` | Business Rules Engine: rules registered in code, switched and tuned per company (`core.rule_setting`) |
+| `fortunex/platform/ai/` | AI Platform Core: classify → extract → validate → rules → draft → human review → approval → ERP save; model gateway, prompts, budget, kill switch ([guide](../docs/modules/ai-platform-core.md)) |
 | `fortunex/modules/masters/` | Master data: parties (buyers, brands, suppliers, factories …) with approval, duplicate check and profiles; seasons; ISO currencies and countries; exchange rates. Other modules use only `masters.public` ([guide](../docs/modules/master-data.md)) |
 | `fortunex/modules/` | further business modules (merchandising, sourcing …) |
 
@@ -68,6 +71,8 @@ API docs: http://localhost:8000/api/docs/ (development settings only allow anony
 | `seed_approval_policies` | every deployment; creates missing SOP approval policies (`--reset` restores SOP values) |
 | `seed_document_types` | every deployment; creates missing standard document types (`--reset` restores standard names) |
 | `process_documents` | every minute; works the document queue (scan, unpack, read/OCR, classify) for up to 55 s. Locally: `process_documents --duration 0` after an upload |
+| `seed_ai_prompts` | every deployment; creates missing built-in prompt versions |
+| `process_ai_runs` | every minute; works the AI queue (classify, extract, validate, rules, drafts) for up to 55 s. Locally: `process_ai_runs --duration 0` after `process_documents --duration 0` |
 | `poll_document_mailboxes` | every 5 minutes when `DOCUMENT_MAILBOXES` is set; takes in e-mail attachments |
 | `seal_audit_log` | every minute |
 | `process_approval_deadlines` | every 15 minutes; approval reminders and escalations (rule R41) |
@@ -99,3 +104,14 @@ Development needs none of these: files go to `backend/var/documents/` (git-ignor
 | `DOCUMENT_MAX_FILE_MB` | largest accepted file (default 100) |
 | `DOCUMENT_MAILBOXES` | intake mailboxes and their company: `po@fortunex.example=FX,commercial@fortunex.example=FX`; empty = off |
 
+### AI settings
+
+Nothing is needed for development: with `AI_PROVIDER=none` known buyer layouts are read by fixed readers and every other document waits for a person.
+
+| Variable | Value |
+|---|---|
+| `AI_PROVIDER` | `none` (default) or `gemini` |
+| `AI_GEMINI_API_KEY`, `AI_GEMINI_MODEL`, `AI_GEMINI_ENDPOINT` | Gemini access; the key comes from Key Vault in Azure. Production refuses to start with `gemini` and no key |
+| `AI_MONTHLY_BUDGET_USD` | default monthly budget per company (100); a company can set its own in the app |
+| `AI_PRICE_PER_MTOK_IN`, `AI_PRICE_PER_MTOK_OUT` | prices per million tokens used for cost and budget; check them against the provider's current price list |
+| `AI_TIMEOUT_SECONDS`, `AI_MAX_INPUT_CHARS` | one call's time limit (120) and largest document text (120,000 characters) |

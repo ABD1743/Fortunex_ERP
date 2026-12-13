@@ -43,6 +43,10 @@ param notifyMailbox string = ''
 @description('Intake mailboxes and their company, e.g. po@fortunex.example=FX (Mail.Read granted to the managed identity). Empty: no mailbox intake.')
 param documentMailboxes string = ''
 
+@description('AI model provider. gemini needs the secret ai-gemini-api-key in the key vault first. none: layout readers and people only.')
+@allowed(['none', 'gemini'])
+param aiProvider string = 'none'
+
 var prefix = 'fx-erp-${environmentName}'
 var compactPrefix = 'fxerp${environmentName}'
 var isProd = environmentName == 'prod'
@@ -153,6 +157,7 @@ module apps 'modules/containerapps.bicep' = {
     documentContainer: documents.outputs.containerName
     documentOcrEndpoint: documents.outputs.ocrEndpoint
     documentMailboxes: documentMailboxes
+    aiProvider: aiProvider
   }
 }
 

@@ -26,3 +26,13 @@ if FORTUNEX["DOCUMENT_STORAGE"] != "azure":
     from django.core.exceptions import ImproperlyConfigured
 
     raise ImproperlyConfigured("DOCUMENT_STORAGE must be 'azure' in production")
+
+# AI: a configured provider needs its key (from Key Vault); an unknown provider name is a typo.
+if FORTUNEX["AI_PROVIDER"] not in ("none", "gemini"):
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured("AI_PROVIDER must be 'none' or 'gemini'")
+if FORTUNEX["AI_PROVIDER"] == "gemini" and not FORTUNEX["AI_GEMINI_API_KEY"]:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured("AI_PROVIDER 'gemini' needs AI_GEMINI_API_KEY")

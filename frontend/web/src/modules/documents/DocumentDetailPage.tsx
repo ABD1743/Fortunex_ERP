@@ -38,10 +38,10 @@ import {
   useNewVersion,
   useRetryVersion,
   useUpdateDocument,
-  useVersionText,
 } from "./api";
 import { DropZone } from "./components/DropZone";
 import { StatusChip } from "./components/StatusChip";
+import { VersionText } from "./components/VersionText";
 import { formatBytes, formatDateTime, percent, referenceLabel } from "./format";
 import type { DocumentDetail, DocumentVersion } from "./types";
 
@@ -265,7 +265,6 @@ function Properties({ document, version }: { document: DocumentDetail; version: 
 
 function TextPanel({ version }: { version: DocumentVersion }) {
   const readable = version.scan_status === "CLEAN" && version.text_status === "DONE";
-  const text = useVersionText(readable ? version.id : null);
   return (
     <Paper sx={{ p: 2, height: "100%" }}>
       <Typography variant="h2" gutterBottom>
@@ -276,46 +275,7 @@ function TextPanel({ version }: { version: DocumentVersion }) {
           {version.text_status === "PENDING" ? "Reading the file…" : "No text could be read from this file."}
         </Typography>
       )}
-      <ProblemAlert error={text.error} />
-      {text.isLoading && <Skeleton variant="rounded" height={200} />}
-      {text.data && (
-        <Box sx={{ maxHeight: 480, overflow: "auto" }}>
-          {text.data.pages.map((page) => (
-            <Box key={page.no} sx={{ mb: 2 }}>
-              <Typography variant="caption" color="text.secondary">
-                Page {page.no}
-                {page.method === "OCR" ? " · OCR" : ""}
-              </Typography>
-              <Typography component="pre" variant="body2" sx={{ whiteSpace: "pre-wrap", fontFamily: "inherit", m: 0 }}>
-                {page.text}
-              </Typography>
-            </Box>
-          ))}
-          {text.data.sheets.map((sheet) => (
-            <Box key={sheet.name} sx={{ mb: 2 }}>
-              <Typography variant="caption" color="text.secondary">
-                Sheet {sheet.name} · {sheet.row_count} rows
-              </Typography>
-              <Table size="small" aria-label={`Sheet ${sheet.name}`}>
-                <TableBody>
-                  {sheet.rows.slice(0, 50).map((row, r) => (
-                    <TableRow key={r}>
-                      {row.map((cell, c) => (
-                        <TableCell key={c}>{cell}</TableCell>
-                      ))}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </Box>
-          ))}
-          {text.data.truncated && (
-            <Typography variant="body2" color="text.secondary">
-              Only the beginning is shown. Download the file to see all of it.
-            </Typography>
-          )}
-        </Box>
-      )}
+      {readable && <VersionText versionId={version.id} maxHeight={480} />}
     </Paper>
   );
 }

@@ -2,7 +2,7 @@
 
 | Path | What |
 |---|---|
-| `bicep/main.bicep` | one environment: VNet, private PostgreSQL 17, Key Vault, Container Registry, managed identity, Container Apps (API + migrate / audit-seal / approval-deadlines / notify-dispatch / documents / mailboxes / maintenance jobs), document storage (private Blob, Defender for Storage malware scanning) and Azure AI Document Intelligence (OCR), Static Web App with linked API backend, Log Analytics + Application Insights |
+| `bicep/main.bicep` | one environment: VNet, private PostgreSQL 17, Key Vault, Container Registry, managed identity, Container Apps (API + migrate / audit-seal / approval-deadlines / notify-dispatch / documents / ai-runs / mailboxes / maintenance jobs), document storage (private Blob, Defender for Storage malware scanning) and Azure AI Document Intelligence (OCR), Static Web App with linked API backend, Log Analytics + Application Insights |
 | `bicep/envs/*.bicepparam` | per-environment parameters; secrets are read from pipeline environment variables |
 | `docker/docker-compose.yml` | local PostgreSQL |
 
@@ -43,6 +43,10 @@
    access policy, exactly as in step 5. Then set `FX_DOCUMENT_MAILBOXES`
    (`po@fortunex.example=FX,commercial@fortunex.example=FX`) and deploy: the template adds the
    `mailboxes` job (every 5 minutes). Sender, subject and body are kept as context only.
+8. AI model (optional). The `ai-runs` job always runs: known buyer layouts need no model. To let a model
+   read other layouts, first settle decision A2 (paid tier, no-training terms), store the key as the
+   Key Vault secret `ai-gemini-api-key`, then set `FX_AI_PROVIDER=gemini` and deploy. Each company's
+   kill switch and monthly budget are in the web app (*AI automation*).
 
 Before production (W4): Azure Front Door with WAF and custom domain (allow 250 MB request bodies on
 the upload route), Key Vault and Storage private endpoints,

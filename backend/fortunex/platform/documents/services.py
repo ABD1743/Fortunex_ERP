@@ -24,6 +24,7 @@ from fortunex.platform.documents.domain.rules import (
     VersionStatus,
     clean_name,
 )
+from fortunex.platform.documents.events import DocumentTypeConfirmed
 from fortunex.platform.documents.models import (
     Document,
     DocumentJob,
@@ -34,6 +35,7 @@ from fortunex.platform.documents.models import (
 from fortunex.platform.documents.pipeline import load_text, retry_version
 from fortunex.shared_kernel.application import authorization
 from fortunex.shared_kernel.application.context import RequestContext, current_context
+from fortunex.shared_kernel.application.events import publish
 from fortunex.shared_kernel.domain.errors import (
     AccessDenied,
     AuthenticationRequired,
@@ -170,7 +172,43 @@ def update_document(document_id: UUID, change: DocumentChange) -> Document:
                 current.save(update_fields=["status", "status_reason"])
         if fields:
             document.save(update_fields=fields)
+        if change.doc_type is not None and document.current_version_id is not None:
+            publish(
+                DocumentTypeConfirmed(
+                    company_id=document.company_id,
+                    document_id=document.pk,
+                    version_id=document.current_version_id,
+                    doc_type=document.doc_type.code if document.doc_type else "",
+                )
+            )
     return get_document(document_id)
+
+
+def apply_ai_type(document_id: UUID, code: str, confidence: Decimal) -> bool:
+    """Record the AI classifier's type on a document that has none (AI-native §4.2).
+
+    The ``[AI]`` columns mark it as AI-decided and unreviewed; a person confirming or changing the
+    type later sets the reviewer. Returns False when the document already has a type (a person or
+    the rules decided first) or the type is not an active type of the group."""
+    with transaction.atomic():
+        document = Document.objects.select_for_update().filter(pk=document_id).first()
+        if document is None or document.doc_type_id is not None or document.status != DocumentStatus.ACTIVE:
+            return False
+        doc_type = DocumentType.objects.filter(
+            group_id=document.company.group_id, code=code, is_active=True
+        ).first()
+        if doc_type is None:
+            return False
+        document.doc_type, document.type_source, document.type_confidence = (
+            doc_type,
+            TypeSource.AI,
+            confidence,
+        )
+        document.ai_generated, document.ai_confidence = True, confidence
+        document.save(
+            update_fields=["doc_type", "type_source", "type_confidence", "ai_generated", "ai_confidence"]
+        )
+    return True
 
 
 def archive_document(document_id: UUID, row_version: int) -> Document:

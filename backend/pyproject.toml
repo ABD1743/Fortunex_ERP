@@ -51,7 +51,7 @@ module = "fortunex.shared_kernel.domain.*"
 disallow_untyped_defs = true   # the domain layer is fully typed
 
 [[tool.mypy.overrides]]
-module = ["openpyxl.*", "xlrd.*", "olefile.*"]   # file readers without type stubs
+module = ["openpyxl.*", "xlrd.*", "olefile.*", "jsonschema.*"]   # libraries without type stubs
 ignore_missing_imports = true
 
 [tool.django-stubs]
@@ -79,8 +79,23 @@ source_modules = [
   "fortunex.platform.notifications.domain",
   "fortunex.platform.documents.domain",
   "fortunex.modules.masters.domain",
+  "fortunex.platform.ai.domain",
+  "fortunex.platform.rules.engine",
 ]
 forbidden_modules = ["django", "rest_framework", "psycopg"]
+
+[[tool.importlinter.contracts]]
+name = "fortunex-docintel (the Hub's engine) knows nothing of Django or the ERP"
+type = "forbidden"
+source_modules = ["fortunex.docintel"]
+forbidden_modules = [
+  "django",
+  "rest_framework",
+  "psycopg",
+  "fortunex.shared_kernel",
+  "fortunex.platform",
+  "fortunex.modules",
+]
 
 [[tool.importlinter.contracts]]
 name = "Shared kernel does not depend on platform or business modules"
@@ -97,8 +112,16 @@ source_modules = [
   "fortunex.platform.approvals",
   "fortunex.platform.notifications",
   "fortunex.platform.documents",
+  "fortunex.platform.rules",
+  "fortunex.platform.ai",
 ]
 forbidden_modules = ["fortunex.modules"]
+
+[[tool.importlinter.contracts]]
+name = "Intake publishes events; AI Platform Core listens (never the reverse)"
+type = "forbidden"
+source_modules = ["fortunex.platform.documents", "fortunex.platform.rules"]
+forbidden_modules = ["fortunex.platform.ai"]
 
 [[tool.importlinter.contracts]]
 name = "Notifications are generic: producers depend on them, never the reverse"

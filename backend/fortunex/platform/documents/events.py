@@ -35,3 +35,14 @@ class DocumentVersionBlocked(DocumentVersionEvent):
 
     reason: str
     infected: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class DocumentTypeConfirmed(DomainEvent):
+    """A person chose or confirmed the type of a document (its current version can be read now).
+    AI Platform Core queues extraction for it."""
+
+    company_id: UUID
+    document_id: UUID
+    version_id: UUID
+    doc_type: str

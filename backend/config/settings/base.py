@@ -34,6 +34,8 @@ INSTALLED_APPS = [
     "fortunex.platform.approvals",
     "fortunex.platform.notifications",
     "fortunex.platform.documents",
+    "fortunex.platform.rules",
+    "fortunex.platform.ai",
     # Business modules
     "fortunex.modules.masters",
 ]
@@ -150,6 +152,14 @@ SPECTACULAR_SETTINGS: dict[str, Any] = {
         "DocumentStageEnum": "fortunex.platform.documents.models.STAGE_CHOICES",
         "DocumentJobStatusEnum": "fortunex.platform.documents.models.JOB_STATUS_CHOICES",
         "FileKindEnum": "fortunex.platform.documents.models.FILE_KIND_CHOICES",
+        "AiRunStatusEnum": "fortunex.platform.ai.models.RUN_STATUS_CHOICES",
+        "AiDraftStatusEnum": "fortunex.platform.ai.models.DRAFT_STATUS_CHOICES",
+        "AiEngineEnum": "fortunex.platform.ai.models.ENGINE_CHOICES",
+        "AiTypeSourceEnum": "fortunex.platform.ai.models.TYPE_SOURCE_CHOICES",
+        "AiBandEnum": "fortunex.platform.ai.models.BAND_CHOICES",
+        "AiLevelEnum": "fortunex.platform.ai.models.LEVEL_CHOICES",
+        "AiChangeOpEnum": "fortunex.platform.ai.api.serializers.CHANGE_OP_CHOICES",
+        "RuleSeverityEnum": "fortunex.platform.rules.api.serializers.SEVERITY_CHOICES",
     },
 }
 
@@ -213,4 +223,18 @@ FORTUNEX: dict[str, Any] = {
     "DOCUMENT_MAX_REQUEST_MB": env.int("DOCUMENT_MAX_REQUEST_MB", 250),
     # Shared mailboxes read for attachments: "mailbox@domain=COMPANY_CODE,…"; empty: off.
     "DOCUMENT_MAILBOXES": env.str("DOCUMENT_MAILBOXES", ""),
+    # AI Platform Core: model provider ("none" or "gemini"). With "none" every AI step reports
+    # ai_unavailable; fixed-layout readers and people carry on (AI-native architecture §4.8).
+    "AI_PROVIDER": env.str("AI_PROVIDER", "none"),
+    "AI_GEMINI_API_KEY": env.str("AI_GEMINI_API_KEY", ""),
+    "AI_GEMINI_MODEL": env.str("AI_GEMINI_MODEL", "gemini-2.5-flash"),
+    "AI_GEMINI_ENDPOINT": env.str("AI_GEMINI_ENDPOINT", "https://generativelanguage.googleapis.com"),
+    "AI_TIMEOUT_SECONDS": env.int("AI_TIMEOUT_SECONDS", 120),
+    # Characters of document text sent in one call at most.
+    "AI_MAX_INPUT_CHARS": env.int("AI_MAX_INPUT_CHARS", 120000),
+    # Default monthly budget per company (USD) when ai.company_setting has none.
+    "AI_MONTHLY_BUDGET_USD": env.str("AI_MONTHLY_BUDGET_USD", "100"),
+    # Prices per million tokens (USD), for ai.invocation.cost_usd and the budget.
+    "AI_PRICE_PER_MTOK_IN": env.str("AI_PRICE_PER_MTOK_IN", "0.30"),
+    "AI_PRICE_PER_MTOK_OUT": env.str("AI_PRICE_PER_MTOK_OUT", "2.50"),
 }

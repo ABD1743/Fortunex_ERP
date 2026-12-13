@@ -8,6 +8,9 @@ import { theme } from "@/design-system/theme";
 import { AppShell } from "@/layout/AppShell";
 import { ApprovalPoliciesPage } from "@/modules/administration/ApprovalPoliciesPage";
 import { CompaniesPage } from "@/modules/administration/CompaniesPage";
+import { AutomationSettingsPage } from "@/modules/ai/AutomationSettingsPage";
+import { DocumentInboxPage } from "@/modules/ai/DocumentInboxPage";
+import { DraftReviewPage } from "@/modules/ai/DraftReviewPage";
 import { ApprovalRequestPage } from "@/modules/approvals/ApprovalRequestPage";
 import { ApprovalsPage } from "@/modules/approvals/ApprovalsPage";
 import { DocumentDetailPage } from "@/modules/documents/DocumentDetailPage";
@@ -38,6 +41,9 @@ const router = createBrowserRouter([
       { index: true, element: <HomePage /> },
       { path: "approvals", element: <ApprovalsPage /> },
       { path: "approvals/:requestId", element: <ApprovalRequestPage /> },
+      { path: "ai/inbox", element: <DocumentInboxPage /> },
+      { path: "ai/drafts/:draftId", element: <DraftReviewPage /> },
+      { path: "ai/settings", element: <AutomationSettingsPage /> },
       { path: "documents", element: <DocumentsPage /> },
       { path: "documents/upload", element: <UploadCenterPage /> },
       { path: "documents/queue", element: <ProcessingQueuePage /> },
