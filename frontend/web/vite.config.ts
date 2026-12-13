@@ -3,14 +3,22 @@ import react from "@vitejs/plugin-react";
 import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vite";
 
-export default defineConfig({
+// 127.0.0.1, not "localhost": Node may try IPv6 first, where Django does not listen.
+const API = "http://127.0.0.1:8000";
+
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: {
     port: 5173,
     strictPort: true,
     // Local API (Django) — avoids CORS in development. Production serves both behind Front Door.
-    proxy: { "/api": "http://localhost:8000", "/health": "http://localhost:8000" },
+    proxy: {
+      "/api": API,
+      "/health": API,
+      // The local demo's own sign-in (backend/localdemo); the normal development server has none.
+      ...(mode === "localdemo" ? { "/localdemo": API } : {}),
+    },
   },
   build: {
     sourcemap: true,
@@ -34,4 +42,4 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     testTimeout: 30_000,
   },
-});
+}));

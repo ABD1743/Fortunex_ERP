@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:localdemo": "vite --mode localdemo",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",

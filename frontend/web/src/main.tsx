@@ -4,10 +4,22 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "./app/App";
 import { loadConfig } from "./app/config";
+import { EntraSignIn } from "./app/EntraSignIn";
 import { createMsal } from "./app/msal";
 
 async function start(): Promise<void> {
   const root = createRoot(document.getElementById("root")!);
+  // Local demo without Microsoft sign-in: the dev server in its own mode only (npm run dev:localdemo).
+  // ``DEV`` is false in every build, so this branch and the module behind it never ship.
+  if (import.meta.env.DEV && import.meta.env.MODE === "localdemo") {
+    const { LocalDemoSignIn } = await import("./app/localdemo/LocalDemoSignIn");
+    root.render(
+      <StrictMode>
+        <App apiBaseUrl="" signIn={(app) => <LocalDemoSignIn>{app}</LocalDemoSignIn>} />
+      </StrictMode>,
+    );
+    return;
+  }
   let config;
   try {
     config = loadConfig();
@@ -29,7 +41,14 @@ async function start(): Promise<void> {
 
   root.render(
     <StrictMode>
-      <App msal={msal} config={config} />
+      <App
+        apiBaseUrl={config.apiBaseUrl}
+        signIn={(app) => (
+          <EntraSignIn msal={msal} config={config}>
+            {app}
+          </EntraSignIn>
+        )}
+      />
     </StrictMode>,
   );
 }

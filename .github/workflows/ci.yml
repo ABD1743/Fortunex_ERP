@@ -45,7 +45,7 @@ jobs:
       - name: Lint
         run: ruff check . && ruff format --check .
       - name: Type check
-        run: mypy fortunex config
+        run: mypy fortunex config localdemo
       - name: Module boundaries
         run: lint-imports
       - name: Migrations are complete

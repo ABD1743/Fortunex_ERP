@@ -1,4 +1,3 @@
-import { useMsal } from "@azure/msal-react";
 import AppsIcon from "@mui/icons-material/Apps";
 import { AppBar, Avatar, Box, IconButton, ListItemText, Menu, MenuItem, Toolbar, Tooltip, Typography } from "@mui/material";
 import { useState } from "react";
@@ -6,6 +5,7 @@ import { Link as RouterLink } from "react-router";
 
 import { tokens } from "@/design-system/theme";
 import { NotificationBell } from "@/modules/notifications/NotificationBell";
+import { useAuth } from "@/shared/auth/authContext";
 import { useCompany } from "@/shared/hooks/companyContext";
 
 import { CompanySwitcher } from "./CompanySwitcher";
@@ -20,7 +20,7 @@ function initials(name: string): string {
 }
 
 export function TopBar({ onToggleNav }: { onToggleNav: () => void }) {
-  const { instance } = useMsal();
+  const { signOut } = useAuth();
   const { me } = useCompany();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 
@@ -54,7 +54,7 @@ export function TopBar({ onToggleNav }: { onToggleNav: () => void }) {
           <MenuItem component={RouterLink} to="/settings/notifications" onClick={() => setAnchor(null)}>
             Notification settings
           </MenuItem>
-          <MenuItem onClick={() => void instance.logoutRedirect()}>Sign out</MenuItem>
+          <MenuItem onClick={signOut}>Sign out</MenuItem>
         </Menu>
       </Toolbar>
     </AppBar>

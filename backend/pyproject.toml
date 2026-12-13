@@ -33,7 +33,7 @@ ignore = [
 "fortunex/shared_kernel/infrastructure/models.py" = ["DJ012"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["fortunex", "config"]
+known-first-party = ["fortunex", "config", "localdemo"]
 
 [tool.mypy]
 python_version = "3.12"
