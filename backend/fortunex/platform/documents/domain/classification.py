@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from fortunex.docintel.values import is_commercial_invoice, is_packing_header, is_proforma_title
 from fortunex.platform.documents.domain.rules import FileKind
 
 
@@ -32,7 +33,7 @@ class DocType(StrEnum):
 
 AUTO_THRESHOLD = 0.70
 MIN_LEAD = 0.15
-RULES_VERSION = "rules-1"
+RULES_VERSION = "rules-2"
 
 #: Reference kinds whose shared value makes two documents of these types possible duplicates.
 DUPLICATE_KEYS: dict[DocType, frozenset[str]] = {
@@ -152,6 +153,13 @@ class _View:
     def tabular(self) -> bool:
         return self.doc.kind in (FileKind.XLSX, FileKind.XLS, FileKind.CSV)
 
+    @property
+    def commercial_invoice(self) -> bool:
+        """Titled COMMERCIAL INVOICE. One that cites a proforma invoice number is still an invoice."""
+        if self.tabular and "COMMERCIALINVOICE" in self.top_cells:
+            return not any(is_proforma_title(c) for c in self.top_cells)
+        return is_commercial_invoice(self.top)
+
 
 def _view(doc: DocumentText) -> _View:
     upper = doc.text().upper()
@@ -220,7 +228,7 @@ def _buyer_po(v: _View) -> _Evidence:
             e.add(min(0.08 * len(found), 0.35), "Order details: " + ", ".join(found))
     if v.tabular and not e.detail:
         e.score *= 0.6  # an order grid in a spreadsheet is a Sales Order Excel
-    if "COMMERCIAL INVOICE" in v.top and "PROFORMA" not in v.top:
+    if v.commercial_invoice and not e.detail:
         e.add(-0.4, "Commercial invoice title (shipment, not an order)")
     if re.search(r"^\s*(PACKING LIST|BILL OF LADING)", v.top):
         e.add(-0.4, "Starts as a packing list or bill of lading")
@@ -241,6 +249,7 @@ _ORDER_COLS: dict[str, frozenset[str]] = {
     "date": frozenset({"ORDERDATE", "PODATE", "DELIVERYDATE", "SHIPDATE", "EXFACTORYDATE", "ETD", "DUEDATE"}),
 }
 _UPC_KEYS = frozenset({"UPC", "PREPACKUPC", "EAN", "BARCODE", "GTIN", "HARDTAG", "MOTHERSKU"})
+_BOOKING_KEYS = frozenset({"TOTALREQUIRED", "REQUIREDQTY", "TOTALREQUIREDQTY", "BOOKINGQTY", "TOTALBOOKING"})
 
 
 def order_columns(row: Iterable[str]) -> dict[str, int]:
@@ -259,7 +268,7 @@ def _sales_order_excel(v: _View) -> _Evidence:
     e = _Evidence()
     if not v.tabular:
         return e
-    if "COMMERCIALINVOICE" in v.top_cells and not any("PROFORMA" in k for k in v.top_cells):
+    if v.commercial_invoice:
         e.reasons.append("Commercial invoice title: a factory invoice, not an order")
         return e
     for row in v.header_rows:
@@ -267,6 +276,9 @@ def _sales_order_excel(v: _View) -> _Evidence:
         if "style" in cols and "qty" in cols and ("size" in cols or "color" in cols) and len(cols) >= 4:
             if "po" not in cols and "order_no" not in cols and _UPC_KEYS & {_key(c) for c in row}:
                 e.reasons.append("Barcode / UPC list for labels, not an order")
+                return e
+            if is_packing_header(row):
+                e.reasons.append("Packing list: carton numbers or weights, not an order")
                 return e
             e.floor(0.8, "Order grid: " + ", ".join(sorted(cols)))
             if "po" in cols or "order_no" in cols:
@@ -305,8 +317,20 @@ _TECH_EXTRAS = re.compile(
 )
 
 
+def _is_label_or_booking_list(v: _View) -> bool:
+    """A barcode list for labels, or a fabric or trim booking: a grid with one row per style and colour
+    that also names fabrics and brands, but specifies nothing."""
+    for row in v.header_rows:
+        keys = {_key(c) for c in row}
+        if keys & _ORDER_COLS["style"] and (len(keys & _UPC_KEYS) >= 2 or keys & _BOOKING_KEYS):
+            return True
+    return False
+
+
 def _tech_pack(v: _View) -> _Evidence:
     e = _Evidence()
+    if v.tabular and _is_label_or_booking_list(v):
+        return e
     if _STYLE_ID.search(v.upper) and re.search(r"FABRIC|SEASON|CUSTOMER|\bBOM\b|COLOU?RWAY", v.upper):
         e.floor(0.75, "Style identification with fabric, season, BOM or colourway details")
         extras = set(_TECH_EXTRAS.findall(v.upper))
@@ -350,7 +374,9 @@ def _shipment_advice(v: _View) -> _Evidence:
 
 
 _SHIPPER_LABEL = re.compile(r"(SHIPPER\s*/\s*MANUFACTURER|MANUFACTURER|SHIPPER|EXPORTER|BENEFICIARY)\s*[:/]?")
-_APPLICANT = re.compile(r"FOR ACCOUNT (AND RISK )?OF|APPLICANT|CONSIGNEE|NOTIFY|BUYER|SOLD TO|BILL TO")
+_APPLICANT = re.compile(
+    r"FOR ACCOUNT\s+((AND|&)\s*RISK\s+)?OF|APPLICANT|CONSIGNEE|NOTIFY|BUYER|SOLD TO|BILL TO"
+)
 
 
 def _shipper_is_fortunex(top: str) -> bool | None:
@@ -366,8 +392,7 @@ def _shipper_is_fortunex(top: str) -> bool | None:
 def _invoices(v: _View) -> tuple[_Evidence, _Evidence]:
     """Factory invoice versus Fortunex's own commercial invoice."""
     factory, own = _Evidence(), _Evidence()
-    titled = "COMMERCIAL INVOICE" in v.top or "COMMERCIALINVOICE" in v.top_cells
-    if not titled or re.match(r"\s*(PACKING LIST|BILL OF LADING)", v.top) or "PROFORMA" in v.top[:400]:
+    if not v.commercial_invoice or re.match(r"\s*(PACKING LIST|BILL OF LADING)", v.top):
         return factory, own
     shipper_is_us = _shipper_is_fortunex(v.top)
     if shipper_is_us is True:
@@ -399,8 +424,11 @@ _COMMERCIAL_TITLES = (
 )
 
 
-def _commercial(v: _View, own_invoice: _Evidence) -> _Evidence:
+def _commercial(v: _View, own_invoice: _Evidence, shipment: _Evidence) -> _Evidence:
     e = own_invoice
+    packed = v.tabular and not v.commercial_invoice and not shipment.score
+    if packed and any(is_packing_header(row) for row in v.header_rows):
+        e.floor(0.85, "Packing list: carton numbers or weights", detail="Packing list")
     for rx, label in _COMMERCIAL_TITLES:
         if rx.search(v.top):
             e.floor(0.8, f"{label} title", detail=label)
@@ -472,15 +500,16 @@ def find_references(doc: DocumentText) -> tuple[str, ...]:
 def classify(doc: DocumentText) -> Classification:
     v = _view(doc)
     factory, own = _invoices(v)
+    shipment = _shipment_advice(v)
     evidence = {
         DocType.BUYER_PO: _buyer_po(v),
         DocType.SALES_ORDER_EXCEL: _sales_order_excel(v),
         DocType.COST_SHEET: _cost_sheet(v),
         DocType.TECH_PACK: _tech_pack(v),
         DocType.PACKING_INSTRUCTION: _packing_instruction(v),
-        DocType.SHIPMENT_ADVICE: _shipment_advice(v),
+        DocType.SHIPMENT_ADVICE: shipment,
         DocType.FACTORY_INVOICE: factory,
-        DocType.COMMERCIAL_DOCUMENT: _commercial(v, own),
+        DocType.COMMERCIAL_DOCUMENT: _commercial(v, own, shipment),
     }
     candidates = sorted(
         (

@@ -1,9 +1,13 @@
 """Human Review Layer (AI-native §3.1 ⑦–⑩, §5).
 
-* ``correct``: a reviewer changes fields (``replace``), adds or removes order lines. The change is
-  kept per field (who, when, what the engine had read), and the draft is assessed again.
-* ``submit``: the reviewer sends a clean draft (no error-level issue) for approval. The approval
-  engine runs the SOP policy of the draft target (for example ``SALE_ORDER``).
+* ``correct``: a reviewer changes fields (``replace``), confirms values the engine could not find in
+  the document (``confirm``), adds or removes order lines. The change is kept per field (who, when,
+  what the engine had read), and the draft is assessed again.
+* ``recheck``: the same draft against today's master data, rules and other drafts (the buyer has been
+  created since, the other copy was rejected).
+* ``submit``: the reviewer sends a clean draft (no error-level issue) for approval. It is assessed
+  again first: what was true when the document was read may not be now. The approval engine runs the
+  SOP policy of the draft target (for example ``SALE_ORDER``).
 * ``reject``: the reviewer discards a draft, with a reason. Nothing reaches the ERP.
 * ``DraftApprovalHandler``: the approval engine calls it inside the **human** decision. Approved →
   the draft target saves the record through its module service (ERP save). Rejected → REJECTED.
@@ -20,10 +24,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
+from fortunex.docintel.evidence import is_empty
 from fortunex.docintel.model import line_key
 from fortunex.docintel.schemas import DERIVED_FIELDS, matches
 from fortunex.platform.ai import drafts as generator
@@ -42,6 +47,7 @@ from fortunex.platform.approvals import services as approvals
 from fortunex.platform.approvals.domain.rules import RequestStatus
 from fortunex.platform.approvals.registry import register_subject_handler
 from fortunex.platform.audit import writer as audit
+from fortunex.platform.rules.engine import Outcome
 from fortunex.shared_kernel.application.context import RequestContext, current_context
 from fortunex.shared_kernel.domain.errors import (
     AccessDenied,
@@ -82,6 +88,14 @@ class DraftNotReviewable(BusinessRuleViolation):
 class RuleBlocked(BusinessRuleViolation):
     code = "rule_blocked"
     default_message = "The draft has errors. Correct the fields marked red before sending it for approval."
+
+
+class OrderAlreadySent(BusinessRuleViolation):
+    code = "order_already_sent"
+    default_message = (
+        "This PO of this buyer is already saved or waiting for approval. Reject this draft, or change "
+        "the saved order."
+    )
 
 
 class NoSaveTarget(BusinessRuleViolation):
@@ -274,9 +288,61 @@ def apply_changes(
                 ln for ln in out.get("lines", []) if not (isinstance(ln, dict) and ln.get("key") == m[1])
             ]
             touched.add(change.path)
+        elif change.op == ChangeOp.CONFIRM:
+            path = change.path
+            if not _FIELD_PATH.match(path) or any(matches(p, path) for p in derived):
+                raise ValidationFailed(details={"changes": [f"'{path}' is not a field to confirm."]})
+            if is_empty(generator.value_at(out, path)):
+                raise ValidationFailed(details={"changes": [f"'{path}' is empty: enter its value."]})
+            touched.add(path)
         else:
             raise ValidationFailed(details={"changes": [f"Unknown operation '{change.op}'."]})
     return out, touched
+
+
+def _assess(
+    draft: Draft,
+    payload: dict[str, Any],
+    previous: dict[str, generator.Previous],
+    corrected_paths: set[str] | None = None,
+) -> generator.Assessment:
+    thresholds = policies.thresholds(draft.company_id, draft.doc_type)
+    return generator.assess(
+        schema_name=draft.schema_name,
+        payload=payload,
+        engine=Engine(draft.engine),
+        reader_checks=draft.reader_checks,
+        classification_confidence=float(draft.classification_confidence),
+        company_id=draft.company_id,
+        group_id=draft.company.group_id,
+        green=thresholds.green,
+        amber=thresholds.amber,
+        previous=previous,
+        corrected_paths=corrected_paths or (),
+        run_id=draft.run_id,
+        draft_id=draft.pk,
+    )
+
+
+def recheck(draft_id: UUID, row_version: int) -> Draft:
+    """Judge the draft again as it is: master data, rules and other drafts may have changed."""
+    with transaction.atomic():
+        draft = _locked(draft_id, row_version)
+        if draft.status != DraftStatus.READY_FOR_REVIEW:
+            raise DraftNotReviewable()
+        a = _assess(draft, draft.payload, generator.previous_fields(draft))
+        was = {"band": draft.band, "blocking": draft.blocking}
+        generator.apply(draft, a)
+        draft.save()
+        generator.write_fields(draft, a.fields, replace=True)
+        audit.record(
+            action="AI_DRAFT_RECHECKED",
+            entity_type=SUBJECT_TYPE,
+            entity_id=str(draft.pk),
+            changes={k: [v, getattr(draft, k)] for k, v in was.items()},
+            company_id=draft.company_id,
+        )
+    return get_draft(draft_id)
 
 
 def correct(draft_id: UUID, row_version: int, changes: list[Change]) -> Draft:
@@ -291,29 +357,20 @@ def correct(draft_id: UUID, row_version: int, changes: list[Change]) -> Draft:
         removed_lines = {p for p in touched if _LINE_PATH.match(p)}
         set_paths = {p for p in touched if p not in removed_lines}
         now = timezone.now()
-        thresholds = policies.thresholds(draft.company_id, draft.doc_type)
-        a = generator.assess(
-            schema_name=draft.schema_name,
-            payload=payload,
-            engine=Engine(draft.engine),
-            reader_checks=draft.reader_checks,
-            classification_confidence=float(draft.classification_confidence),
-            company_id=draft.company_id,
-            group_id=draft.company.group_id,
-            green=thresholds.green,
-            amber=thresholds.amber,
-            previous={
-                p: v for p, v in previous.items() if not any(p.startswith(r + ".") for r in removed_lines)
-            },
-            corrected_paths=set_paths,
-            document_id=draft.document_id,
-            draft_id=draft.pk,
+        a = _assess(
+            draft,
+            payload,
+            {p: v for p, v in previous.items() if not any(p.startswith(r + ".") for r in removed_lines)},
+            set_paths,
         )
+        confirmed = {
+            p for p in set_paths if p in before and generator.value_at(a.payload, p) == before[p]
+        } & {c.path for c in changes if c.op == ChangeOp.CONFIRM}
         for row in a.fields:
             if row.path in set_paths:
                 row.corrected, row.corrected_by_id, row.corrected_at = True, ctx.user_id, now
         generator.apply(draft, a)
-        draft.correction_count += len(touched)
+        draft.correction_count += len(touched - confirmed)
         draft.reviewed_by_id, draft.reviewed_at = ctx.user_id, now
         draft.save()
         generator.write_fields(draft, a.fields, replace=True)
@@ -322,24 +379,15 @@ def correct(draft_id: UUID, row_version: int, changes: list[Change]) -> Draft:
             entity_type=SUBJECT_TYPE,
             entity_id=str(draft.pk),
             changes={
-                p: [before.get(p), _value_at(a.payload, p)]
-                for p in sorted(touched)
+                p: [before.get(p), generator.value_at(a.payload, p)]
+                for p in sorted(touched - confirmed)
                 if not _LINE_PATH.match(p)
             }
-            | {p: ["line", None] for p in sorted(removed_lines)},
+            | {p: ["line", None] for p in sorted(removed_lines)}
+            | ({"confirmed": {p: before[p] for p in sorted(confirmed)}} if confirmed else {}),
             company_id=draft.company_id,
         )
     return get_draft(draft_id)
-
-
-def _value_at(payload: dict[str, Any], path: str) -> Any:
-    parts = path.split(".")
-    if len(parts) == 1:
-        return payload.get(parts[0])
-    for line in payload.get("lines") or []:
-        if isinstance(line, dict) and line.get("key") == parts[1]:
-            return (line.get("sizes") or {}).get(parts[3]) if parts[2] == "sizes" else line.get(parts[2])
-    return None
 
 
 # --- submit and reject -------------------------------------------------------------------------------
@@ -354,6 +402,16 @@ def submit(draft_id: UUID, row_version: int) -> Draft:
         target = target_for(draft.doc_type)
         if target is None:
             raise NoSaveTarget()
+        a = _assess(draft, draft.payload, generator.previous_fields(draft))
+        if a.blocking:
+            errors = [i.message for i in a.issues]
+            errors += [r.message for r in a.rule_results if r.outcome is Outcome.ERROR]
+            raise RuleBlocked(
+                "Something changed since this draft was checked. Check it again.",
+                details={"draft": errors[:20]},
+            )
+        generator.apply(draft, a)
+        generator.write_fields(draft, a.fields, replace=True)
         check_draft_transition(DraftStatus(draft.status), DraftStatus.PENDING_APPROVAL)
         request = approvals.submit(
             approvals.SubmitApproval(
@@ -379,7 +437,13 @@ def submit(draft_id: UUID, row_version: int) -> Draft:
         draft.reviewed_by_id, draft.reviewed_at = ctx.user_id, now
         draft.approval_request_id = request.pk
         draft.target_subject_type = target.subject_type
-        draft.save()
+        try:
+            with transaction.atomic():
+                draft.save()
+        except IntegrityError as exc:  # someone sent the same order at this very moment
+            if "ai_draft_order_uq" in str(exc):
+                raise OrderAlreadySent() from exc
+            raise
         audit.record(
             action="AI_DRAFT_SUBMITTED",
             entity_type=SUBJECT_TYPE,

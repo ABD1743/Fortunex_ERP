@@ -174,7 +174,7 @@ export interface DraftDetail extends DraftSummary {
   fields: DraftField[];
 }
 
-export type ChangeOp = "replace" | "add_line" | "remove_line";
+export type ChangeOp = "replace" | "confirm" | "add_line" | "remove_line";
 
 export interface DraftChange {
   op: ChangeOp;

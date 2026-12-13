@@ -105,6 +105,14 @@ export function useSubmitDraft(id: string) {
   );
 }
 
+/** Judge the draft again, e.g. after its buyer was added to the master data. */
+export function useRecheckDraft(id: string) {
+  const api = useApi();
+  return useDraftMutation(id, (rowVersion: number) =>
+    api.send<DraftDetail>("POST", `${BASE}/drafts/${encodeURIComponent(id)}/recheck`, { row_version: rowVersion }),
+  );
+}
+
 export function useRejectDraft(id: string) {
   const api = useApi();
   return useDraftMutation(id, (input: { row_version: number; reason: string }) =>

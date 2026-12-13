@@ -97,6 +97,32 @@ def test_pi_header_styles_and_wrapped_colours():
     assert (order.printed_total_quantity, order.printed_total_amount) == (62, 2345.0)
 
 
+def test_pi_neighbouring_column_is_not_part_of_the_colour():
+    """Two "Not Applicable" cells wrap beside the first row and print as one word, "APPLICAAPPLICA":
+    the colour is BLACK, not "APPLICAAPPLICA BLACK" (Falabella PI MV27CL989689FOT-4)."""
+    first = "ZZTWO MYBRAND 2027-04-06 JEANS Woven 100%Cotton BLE BLACK@34/24/4"
+    text = PI.replace(first, f"NOT NOT\nMEN'S BOTTOM APPLICAAPPLICA\n{first}")
+    text = text.replace("1,000.00 2 PCS 2,000.00", "1,000.00 1 PCS 1,000.00")
+    text = text.replace("Subttl:ZZTWO", "BLACK@36/26/6 1,000.00 1 PCS 1,000.00\nSubttl:ZZTWO")
+    (order,) = orders(text)
+    assert order.checks == []
+    assert [(ln.color_name, ln.sizes) for ln in order.lines if ln.style == "ZZTWO"] == [
+        ("BLACK", {"34/24/4": 1, "36/26/6": 1})
+    ]
+
+
+def test_pi_wrapped_colour_seen_once_must_be_checked():
+    """Nothing confirms a colour start taken from a line of mixed columns when no other row repeats it."""
+    text = PI.replace("DARK\nBLUE@36/26/6 5.75 20 PCS 115.00\n", "")
+    text = text.replace("W27 60 PCS 345.00", "W27 40 PCS 230.00").replace(
+        "Total : 62 2,345.00", "Total : 42 2,230.00"
+    )
+    (order,) = orders(text)
+    assert errors(order) == set()
+    assert codes(order) == {"COLOUR_UNCONFIRMED"}
+    assert order.lines[0].color_name == "DARK BLUE"
+
+
 def test_pi_sizes_at_another_price_become_their_own_line():
     text = PI.replace("BLUE@36/26/6 5.75 20 PCS 115.00", "BLUE@36/26/6 5.00 23 PCS 115.00")
     text = text.replace("W27 60 PCS", "W27 63 PCS").replace("Total : 62", "Total : 65")

@@ -168,6 +168,15 @@ class DraftSubmitView(APIView):
         return _detail(review.submit(pk, v["row_version"]))
 
 
+class DraftRecheckView(APIView):
+    permission_classes = [requires_permission(REVIEW_DRAFTS)]
+
+    @extend_schema(tags=TAGS, request=s.AiRowVersionSerializer, responses=s.DraftDetailSerializer)
+    def post(self, request: Request, pk: UUID) -> Response:
+        v = _valid(s.AiRowVersionSerializer, request)
+        return _detail(review.recheck(pk, v["row_version"]))
+
+
 class DraftRejectView(APIView):
     permission_classes = [requires_permission(REVIEW_DRAFTS)]
 

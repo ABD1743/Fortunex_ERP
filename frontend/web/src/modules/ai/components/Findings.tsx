@@ -1,4 +1,4 @@
-import { Alert, AlertTitle, Box, Link } from "@mui/material";
+import { Alert, AlertTitle, Box, Button, Link } from "@mui/material";
 import { Link as RouterLink } from "react-router";
 
 import { ApiProblem } from "@/shared/api/problem";
@@ -69,30 +69,66 @@ export function StatusAlert({ draft }: { draft: DraftDetail }) {
   }
 }
 
+/** The engine returned a value the document does not show: a person corrects it or confirms it. */
+const NOT_IN_DOCUMENT = "ORD-NOT-IN-DOCUMENT";
+
+interface Finding {
+  message: string;
+  /** The field a reviewer can confirm as it stands. */
+  confirm?: string;
+}
+
+interface FindingsProps {
+  draft: DraftDetail;
+  /** Confirm one field's value after looking at the document; absent when the draft cannot change now. */
+  onConfirm?: (path: string) => void;
+}
+
 /** Validation errors and rule results: errors block approval, warnings need a look. */
-export function Findings({ draft }: { draft: DraftDetail }) {
-  const errors = [
-    ...draft.validation_issues.map((i) => i.message),
-    ...draft.rule_results.filter((r) => r.outcome === "ERROR").map((r) => r.message),
+export function Findings({ draft, onConfirm }: FindingsProps) {
+  const errors: Finding[] = [
+    ...draft.validation_issues.map((i) => ({ message: i.message })),
+    ...draft.rule_results
+      .filter((r) => r.outcome === "ERROR")
+      .map((r) => ({ message: r.message, confirm: r.code === NOT_IN_DOCUMENT ? r.paths[0] : undefined })),
   ];
-  const warnings = draft.rule_results.filter((r) => r.outcome === "WARNING").map((r) => r.message);
+  const warnings = draft.rule_results.filter((r) => r.outcome === "WARNING").map((r) => ({ message: r.message }));
   return (
     <>
-      <FindingList severity="error" title="Correct these before sending for approval" messages={errors} />
-      <FindingList severity="warning" title="Check these" messages={warnings} />
+      <FindingList
+        severity="error"
+        title="Correct these before sending for approval"
+        findings={errors}
+        onConfirm={onConfirm}
+      />
+      <FindingList severity="warning" title="Check these" findings={warnings} />
     </>
   );
 }
 
-function FindingList({ severity, title, messages }: { severity: "error" | "warning"; title: string; messages: string[] }) {
-  const unique = [...new Set(messages)];
+interface FindingListProps {
+  severity: "error" | "warning";
+  title: string;
+  findings: Finding[];
+  onConfirm?: (path: string) => void;
+}
+
+function FindingList({ severity, title, findings, onConfirm }: FindingListProps) {
+  const unique = [...new Map(findings.map((f) => [f.message, f])).values()];
   if (unique.length === 0) return null;
   return (
     <Alert severity={severity}>
       <AlertTitle>{title}</AlertTitle>
       <Box component="ul" sx={{ m: 0, pl: 2 }}>
-        {unique.map((message) => (
-          <li key={message}>{message}</li>
+        {unique.map(({ message, confirm }) => (
+          <li key={message}>
+            {message}
+            {confirm && onConfirm && (
+              <Button size="small" aria-label={`Confirm: ${message}`} onClick={() => onConfirm(confirm)} sx={{ ml: 1 }}>
+                Confirm value
+              </Button>
+            )}
+          </li>
         ))}
       </Box>
     </Alert>

@@ -10,6 +10,7 @@ older versions of the same document, and writes the field rows with their eviden
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -20,11 +21,20 @@ from uuid import UUID
 from django.db.models import Q
 from django.utils import timezone
 
-from fortunex.docintel.evidence import Evidence, flatten, support
-from fortunex.docintel.schemas import DERIVED_FIELDS, REQUIRED_FIELDS, label, matches
+from fortunex.docintel.evidence import SUPPORT_FOUND, Evidence, flatten, is_empty, support
+from fortunex.docintel.schemas import (
+    DERIVED_FIELDS,
+    REQUIRED_FIELDS,
+    SCHEMAS,
+    in_schema_order,
+    label,
+    matches,
+)
 from fortunex.platform.ai import matching
 from fortunex.platform.ai.domain.confidence import FieldScore, band, draft_confidence, is_required, rule_cap
+from fortunex.platform.ai.domain.dedupe import base_number, order_key
 from fortunex.platform.ai.domain.rules import (
+    COMMITTED_DRAFT_STATUSES,
     OPEN_DRAFT_STATUSES,
     Band,
     DraftStatus,
@@ -68,6 +78,7 @@ class Assessment:
     band: Band
     blocking: bool
     duplicates: list[dict[str, str]] = field(default_factory=list)
+    dedupe_key: str = ""
 
     def counts(self, green: int, amber: int) -> dict[str, int]:
         out = {b.value: 0 for b in Band}
@@ -89,31 +100,56 @@ class Previous:
     corrected_at: datetime | None
 
 
-def _duplicates(
-    schema_name: str,
+def _as_fact(d: Draft) -> dict[str, str]:
+    return {"id": str(d.pk), "title": d.title, "status": d.status, "ref": d.saved_ref, "po": d.reference}
+
+
+def _duplicates(dedupe_key: str, *, company_id: UUID, exclude_draft: UUID | None) -> list[dict[str, str]]:
+    """Other drafts of the same order, whatever document they came from (the same one read again
+    included): those on their way into the ERP or saved first."""
+    if not dedupe_key:
+        return []
+    rows = Draft.objects.filter(
+        company_id=company_id, dedupe_key=dedupe_key, status__in=[*OPEN_DRAFT_STATUSES, DraftStatus.SAVED]
+    )
+    if exclude_draft is not None:
+        rows = rows.exclude(pk=exclude_draft)
+    found = list(rows.only("pk", "title", "status", "saved_ref", "reference")[:20])
+    found.sort(key=lambda d: d.status not in COMMITTED_DRAFT_STATUSES)
+    return [_as_fact(d) for d in found[:5]]
+
+
+def _same_order(
     payload: Mapping[str, Any],
     *,
+    dedupe_key: str,
     company_id: UUID,
-    exclude_document: UUID | None,
+    run_id: UUID | None,
     exclude_draft: UUID | None,
 ) -> list[dict[str, str]]:
-    if schema_name != "BUYER_ORDER" or not payload.get("po_number"):
+    """The same shipment under another document number: a proforma ("…FOT-4") and the portal PO
+    ("…FOT/1") share the number's stem, the pieces and the amount (Hub: the PO is dropped when its PI
+    is there). Records of one file are separate deliveries, never each other's copy."""
+    base = base_number(payload.get("po_number"))
+    pieces, amount = payload.get("total_quantity"), payload.get("total_amount")
+    if not dedupe_key or len(base) < 5 or not pieces or not amount:
         return []
     rows = Draft.objects.filter(
         company_id=company_id,
-        schema_name=schema_name,
-        reference__iexact=str(payload["po_number"])[:60],
+        schema_name="BUYER_ORDER",
+        reference__istartswith=base,
         status__in=[*OPEN_DRAFT_STATUSES, DraftStatus.SAVED],
-    )
-    if exclude_document is not None:
-        rows = rows.exclude(document_id=exclude_document)
+    ).exclude(dedupe_key=dedupe_key)
+    if run_id is not None:
+        rows = rows.exclude(run_id=run_id)
     if exclude_draft is not None:
         rows = rows.exclude(pk=exclude_draft)
-    buyer = " ".join(str(payload.get("buyer_name") or "").split()).casefold()
     return [
-        {"id": str(d.pk), "title": d.title, "status": d.status}
-        for d in rows.only("pk", "title", "status", "payload")[:5]
-        if " ".join(str(d.payload.get("buyer_name") or "").split()).casefold() == buyer
+        _as_fact(d)
+        for d in rows.only("pk", "title", "status", "saved_ref", "reference", "payload")[:50]
+        if base_number(d.reference).casefold() == base.casefold()
+        and d.payload.get("total_quantity") == pieces
+        and abs(float(d.payload.get("total_amount") or 0) - float(amount)) <= 0.05
     ]
 
 
@@ -131,24 +167,52 @@ def assess(
     evidence: Evidence | None = None,
     previous: Mapping[str, Previous] | None = None,
     corrected_paths: Iterable[str] = (),
-    document_id: UUID | None = None,
+    run_id: UUID | None = None,
     draft_id: UUID | None = None,
 ) -> Assessment:
-    clean = normalise(schema_name, payload)
+    clean = in_schema_order(SCHEMAS[schema_name], normalise(schema_name, payload))
     issues = validate(schema_name, clean)
     found = matching.match_payload(schema_name, clean, group_id=group_id, company_id=company_id)
-    duplicates = _duplicates(
-        schema_name, clean, company_id=company_id, exclude_document=document_id, exclude_draft=draft_id
-    )
+    dedupe_key = order_key(schema_name, clean, found)
+    duplicates = _duplicates(dedupe_key, company_id=company_id, exclude_draft=draft_id)
     corrected = set(corrected_paths)
     previous = previous or {}
     corrected |= {path for path, p in previous.items() if p.corrected}
+    derived = DERIVED_FIELDS.get(schema_name, frozenset())
+
+    sourced: list[tuple[str, Any, dict[str, Any] | None, int]] = []  # path, value, where, support
+    for path, value in flatten(clean):
+        before = previous.get(path)
+        if before is not None and path not in corrected:
+            locator, sup = before.locator, before.support if before.value == value else 100
+        elif path in corrected or before is not None:
+            locator, sup = before.locator if before else None, 100 if value not in (None, "") else 0
+        else:
+            loc = evidence.locate(value) if evidence is not None else None
+            locator = loc.as_json() if loc else None
+            sup = support(value, loc, fixed_reader=engine is Engine.FIXED_READER)
+        if any(matches(p, path) for p in derived):
+            sup = 100  # computed from the other fields; judged through them and the total rules
+        sourced.append((path, value, locator, int(sup)))
+
+    changed = {
+        path for path in corrected if path not in previous or _value_differs(previous[path], path, clean)
+    }
     facts = {
         "matches": found,
         "matcher_kinds": {m["kind"] for m in found.values()} | _registered_kinds(schema_name),
         "reader_checks": list(reader_checks),
-        "corrected_paths": sorted(corrected),
+        # a value a person only confirmed does not answer a reader's error: the document still says so
+        "corrected_paths": sorted(changed),
         "duplicates": duplicates,
+        "same_order": _same_order(
+            clean, dedupe_key=dedupe_key, company_id=company_id, run_id=run_id, exclude_draft=draft_id
+        ),
+        "unsupported": [
+            {"path": path, "value": value}
+            for path, value, _, sup in sourced
+            if not is_empty(value) and sup < SUPPORT_FOUND
+        ],
         "today": timezone.localdate().isoformat(),
     }
     results = rules.evaluate(
@@ -157,22 +221,11 @@ def assess(
     errors = [i.path for i in issues] + [p for r in results if r.outcome is Outcome.ERROR for p in r.paths]
     warnings = [p for r in results if r.outcome is Outcome.WARNING for p in r.paths]
     required_patterns = REQUIRED_FIELDS.get(schema_name, ())
-    derived = DERIVED_FIELDS.get(schema_name, frozenset())
 
     rows: list[FieldRow] = []
-    for path, value in flatten(clean):
+    for path, value, locator, sup in sourced:
         before = previous.get(path)
         is_corrected = path in corrected
-        if before is not None and not is_corrected:
-            locator, sup = before.locator, before.support if before.value == value else 100
-        elif is_corrected or before is not None:
-            locator, sup = before.locator if before else None, 100 if value not in (None, "") else 0
-        else:
-            loc = evidence.locate(value) if evidence is not None else None
-            locator = loc.as_json() if loc else None
-            sup = support(value, loc, fixed_reader=engine is Engine.FIXED_READER)
-        if any(matches(p, path) for p in derived):
-            sup = 100  # computed from the other fields; judged through them and the total rules
         match_score = found[path]["score"] if path in found else None
         rows.append(
             FieldRow(
@@ -181,7 +234,7 @@ def assess(
                 extracted_value=before.extracted_value
                 if before is not None
                 else (None if is_corrected else value),
-                support=int(sup),
+                support=sup,
                 match_score=int(match_score) if match_score is not None else None,
                 rule_cap=rule_cap(path, errors, warnings),
                 required=is_required(path, required_patterns),
@@ -205,7 +258,23 @@ def assess(
         band=band(confidence, green, amber),
         blocking=blocking,
         duplicates=duplicates,
+        dedupe_key=dedupe_key,
     )
+
+
+def _value_differs(before: Previous, path: str, payload: Mapping[str, Any]) -> bool:
+    """The payload's value is not what the engine read (a correction), as opposed to a confirmation."""
+    return value_at(payload, path) != before.extracted_value
+
+
+def value_at(payload: Mapping[str, Any], path: str) -> Any:
+    parts = path.split(".")
+    if len(parts) == 1:
+        return payload.get(parts[0])
+    for line in payload.get("lines") or []:
+        if isinstance(line, dict) and line.get("key") == parts[1] and len(parts) > 2:
+            return (line.get("sizes") or {}).get(parts[3]) if parts[2] == "sizes" else line.get(parts[2])
+    return None
 
 
 def _registered_kinds(schema_name: str) -> set[str]:
@@ -220,9 +289,8 @@ def reference_of(payload: Mapping[str, Any]) -> str:
 
 def title_of(doc_type: str, payload: Mapping[str, Any]) -> str:
     buyer = str(payload.get("buyer_name") or "").strip()
-    return (
-        f"{doc_type.replace('_', ' ').title()} {reference_of(payload)}" + (f" · {buyer}" if buyer else "")
-    )[:200]
+    label = re.sub(r"\bPo\b", "PO", doc_type.replace("_", " ").title())  # "Buyer PO", as in the screens
+    return (f"{label} {reference_of(payload)}" + (f" · {buyer}" if buyer else ""))[:200]
 
 
 def apply(draft: Draft, a: Assessment) -> None:
@@ -235,6 +303,7 @@ def apply(draft: Draft, a: Assessment) -> None:
     draft.confidence = Decimal(a.confidence)
     draft.band = a.band.value
     draft.reference = reference_of(a.payload)
+    draft.dedupe_key = a.dedupe_key
     draft.title = title_of(draft.doc_type, a.payload)[:200]
 
 
@@ -305,7 +374,7 @@ def generate(
             green=green,
             amber=amber,
             evidence=evidence,
-            document_id=run.document_id,
+            run_id=run.pk,
         )
         draft = Draft(
             company_id=run.company_id,

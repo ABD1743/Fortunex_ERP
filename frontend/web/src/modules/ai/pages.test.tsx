@@ -64,6 +64,40 @@ describe("DraftReviewPage", () => {
     expect(screen.queryByLabelText("PO number")).not.toBeInTheDocument(); // read-only now
   });
 
+  it("lets a person confirm a value the document does not show", async () => {
+    const message = "Unit price 9.99 is not in the document.";
+    const blocked: DraftDetail = {
+      ...draft,
+      blocking: true,
+      rule_results: [
+        { code: "ORD-NOT-IN-DOCUMENT", outcome: "ERROR", message, paths: ["lines.L001.unit_price"], description: "" },
+        { code: "ORD-LINE-AMOUNT", outcome: "ERROR", message: "Amount differs.", paths: ["lines.L001"], description: "" },
+      ],
+    };
+    const fields = draft.fields.map((f) =>
+      f.path === "po_number" ? { ...f, corrected: true, corrected_by: { id: "u1", name: "Test Merchant" } } : f,
+    );
+    const api = renderDraft(blocked, () => ({ ...draft, fields, row_version: 4 }));
+    const confirm = await screen.findByRole("button", { name: `Confirm: ${message}` });
+    expect(screen.getAllByText("Confirm value")).toHaveLength(1); // a wrong amount cannot be waved through
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(api.send).toHaveBeenCalledWith("PATCH", DRAFT, {
+        row_version: 3,
+        changes: [{ op: "confirm", path: "lines.L001.unit_price" }],
+      }),
+    );
+    expect(await screen.findByText("Confirmed by Test Merchant")).toBeInTheDocument();
+  });
+
+  it("checks a blocked draft again, e.g. once its buyer exists", async () => {
+    const api = renderDraft({ ...draft, blocking: true }, () => ({ ...draft, row_version: 4 }));
+    expect(await screen.findByRole("button", { name: "Send for approval" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(api.send).toHaveBeenCalledWith("POST", `${DRAFT}/recheck`, { row_version: 3 }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send for approval" })).toBeEnabled());
+  });
+
   it("saves corrections before the draft can be sent", async () => {
     const api = renderDraft(draft, () => ({ ...draft, row_version: 4 }));
     fireEvent.change(await screen.findByLabelText("Size M, line L001"), { target: { value: "250" } });

@@ -155,3 +155,88 @@ def test_duplicate_keys_follow_the_document_family() -> None:
     assert duplicate_keys(DocType.FACTORY_INVOICE, refs) == ["INVOICE:EGL/2026/118"]
     assert duplicate_keys(DocType.TECH_PACK, refs) == ["STYLE:FX-1001"]
     assert duplicate_keys(DocType.OTHER, refs) == []
+
+
+# --- look-alikes found with the ERP Agent's sample files -------------------------------------------
+CONTAINER_PACKING_LIST = sheet(
+    ["TO:"],
+    ["STYLE :", "FX-1001"],
+    ["PO NO :", "4501234567"],
+    [
+        "STYLE",
+        "CTN NO",
+        "CTN QTY",
+        "COLOR",
+        "QTY(PCS) PER CTN",
+        "ORDER QTY",
+        "NET WHT (LBS)",
+        "GRS. WHT (LBS)",
+    ],
+    ["FX-1001", "1", "41", "NAVY", "24", "1000", "10.9", "12.9"],
+)
+
+
+def test_a_container_packing_list_is_not_an_order() -> None:
+    """It has styles, colours and an "order qty" column like an order; reading it as one made 18
+    wrong drafts."""
+    result = classify(CONTAINER_PACKING_LIST)
+    assert result.doc_type is DocType.COMMERCIAL_DOCUMENT
+    assert result.detail == "Packing list"
+    assert DocType.SALES_ORDER_EXCEL not in {c.doc_type for c in result.candidates}
+
+
+def test_order_with_a_carton_quantity_column_is_still_an_order() -> None:
+    doc = sheet(
+        ["Buyer PO", "Style", "Colour", "Size", "Qty", "CTN QTY", "FOB Price", "Ship Date"],
+        ["4501234567", "FX-1001", "NAVY", "M", "1200", "50", "4.25", "2026-05-15"],
+    )
+    assert classify(doc).doc_type is DocType.SALES_ORDER_EXCEL
+
+
+@pytest.mark.parametrize("reference", ["Proforma Invoice NO. & DATE:", "PROFORMA INVOICE NO: PI/26/7"])
+def test_a_factory_invoice_that_names_its_proforma_is_not_an_order(reference: str) -> None:
+    text = (
+        "COMMERCIAL INVOICE\nManufacturer / Exporter Invoice No. DATE:\nEXAMPLE GARMENTS LTD. EGL/26/118\n"
+        f"GAZIPUR, BANGLADESH. {reference}\nFOR ACCOUNT & RISK OF MESSERS: FORTUNEX LIMITED\n"
+        "PO NO: 4501234567 Style FX-1001 Quantity 1200 Unit Price 4.25 FOB"
+    )
+    result = classify(pdf(text))
+    assert result.doc_type is DocType.FACTORY_INVOICE
+
+
+def test_a_buyers_proforma_is_still_an_order() -> None:
+    text = "PROFORMA INVOICE PI No : ZZ27\nFalabella\nImport REF No : 1\nStyle No. QTY\n"
+    text += "Commercial invoice: 3 copies"
+    assert classify(pdf(text)).doc_type is DocType.BUYER_PO
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        [
+            "Customer",
+            "Style No.",
+            "Delivery Date",
+            "Brand",
+            "SKU/Color Name",
+            "Mother SKU",
+            "UPC",
+            "Prepack UPC",
+        ],
+        [
+            "Brand",
+            "Style No",
+            "Garment Qty",
+            "Color",
+            "Fabric Color",
+            "Mill",
+            "Consumption",
+            "Total Required",
+        ],
+    ],
+    ids=["barcode list", "fabric booking"],
+)
+def test_label_and_booking_lists_are_not_tech_packs(header: list[str]) -> None:
+    result = classify(sheet(header, ["x"] * len(header)))
+    assert result.needs_review
+    assert result.candidates == ()

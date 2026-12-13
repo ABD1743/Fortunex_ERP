@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from datetime import date, datetime
 
 #: Country names as buyers print them → ISO 3166 alpha-2.
@@ -44,3 +45,30 @@ def parse_date(text: object, formats: tuple[str, ...]) -> date | None:
 def key(text: object) -> str:
     """Header key: upper case without spaces, underscores, dashes, dots or slashes."""
     return re.sub(r"[\s_\-./]+", "", str(text or "").upper())
+
+
+_CARTON_NUMBER = re.compile(r"(?:CTNS?|CARTONS?|C)(?:NOS?|NUMBERS?|#)")
+_NET_WEIGHT = re.compile(r"(?:TOTAL|TTL)?(?:NET|N)(?:W|WT|WHT|WGT|WEIGHT)(?:\(.*)?")
+_GROSS_WEIGHT = re.compile(r"(?:TOTAL|TTL)?(?:GROSS|GRS|G)(?:W|WT|WHT|WGT|WEIGHT)(?:\(.*)?")
+
+
+def is_packing_header(cells: Iterable[object]) -> bool:
+    """The header row of a packing list: it numbers the cartons, or weighs them net and gross. It names
+    styles, colours and an "order qty" like an order does, but lists what was packed, not ordered."""
+    keys = [key(c) for c in cells]
+    if any(_CARTON_NUMBER.fullmatch(k) for k in keys):
+        return True
+    return any(_NET_WEIGHT.fullmatch(k) for k in keys) and any(_GROSS_WEIGHT.fullmatch(k) for k in keys)
+
+
+def is_proforma_title(cell: object) -> bool:
+    """A cell that titles the document a proforma. "Proforma Invoice No. & Date:" is only a reference
+    to one (a factory's commercial invoice names the proforma it was shipped against)."""
+    return re.fullmatch(r"(?:THIS|A)?PROFORMA(?:INVOICE)?:?", key(cell)) is not None
+
+
+def is_commercial_invoice(text: str) -> bool:
+    """The running text is titled COMMERCIAL INVOICE (any proforma it names comes after the title)."""
+    upper = text.upper()
+    title, proforma = upper.find("COMMERCIAL INVOICE"), upper.find("PROFORMA")
+    return title >= 0 and (proforma < 0 or title < proforma)

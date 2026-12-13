@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-from fortunex.docintel.model import BuyerOrder, OrderLine, error, line_key
+from fortunex.docintel.model import BuyerOrder, OrderLine, error, line_key, warning
 from fortunex.docintel.source import SourceDocument
 from fortunex.docintel.values import COUNTRY, parse_date
 
@@ -28,7 +28,9 @@ ROW = re.compile(rf"(\S+)@(\S+)\s+(?:\S+\s+){{0,8}}?({NUM})\s+({NUM})\s+PCS\s+({
 STYLE_ROW = re.compile(rf"^(\S+)\s+\S+.*?\b{DATE}\b")
 STYLE_NAME = re.compile(rf"Subttl:\s*(.+?)\s+({NUM})\s+PCS\s+({NUM})")
 TOTAL = re.compile(rf"^Total\s*:\s*({NUM})\s+({NUM})", re.M)
-NOT_A_COLOUR = frozenset({"NOT", "APPLICABLE", "PCS"})
+#: The narrow "Not Applicable" columns beside the colour wrap ("APPLICA" / "BLE"), and the PDF can
+#: print two of them without a space ("APPLICAAPPLICA"): none of that is part of a colour name.
+NOT_A_COLOUR = re.compile(r"(?:NOT|APPLICA(?:BLE)?|BLE|PCS)+")
 
 
 def recognises(source: SourceDocument) -> bool:
@@ -54,7 +56,7 @@ def _colour_start(line: str, word: str, previous: str) -> str:
     for token in reversed(previous.split()):
         if re.fullmatch(r"[\d.,]+", token):
             continue
-        return token if re.fullmatch(r"[A-Z]{2,}", token) and token not in NOT_A_COLOUR else ""
+        return token if re.fullmatch(r"[A-Z]{2,}", token) and not NOT_A_COLOUR.fullmatch(token) else ""
     return ""
 
 
@@ -86,6 +88,8 @@ def read(source: SourceDocument) -> list[BuyerOrder]:
 
     blocks: list[list[OrderLine]] = [[]]  # the lines of each style, closed by its subtotal
     index: dict[tuple[str, float], OrderLine] = {}
+    guessed: dict[int, str] = {}  # line of a style's first row → its colour, when it was wrapped
+    rows_of: dict[int, int] = {}
     style = previous = ""
     for raw in body.splitlines():
         line = raw.strip()
@@ -99,7 +103,8 @@ def read(source: SourceDocument) -> list[BuyerOrder]:
             index, style = {}, ""
         for m in ROW.finditer(line):
             word, size, price, qty, amount = m[1], m[2], _n(m[3]), _n(m[4]), _n(m[5])
-            color = f"{_colour_start(line, word, previous)} {word}".strip()
+            start = _colour_start(line, word, previous)
+            color = f"{start} {word}".strip()
             item = index.get((color, price))
             if item is None:
                 item = OrderLine(
@@ -113,10 +118,25 @@ def read(source: SourceDocument) -> list[BuyerOrder]:
                 index[(color, price)] = item
                 po.lines.append(item)
                 blocks[-1].append(item)
+            rows_of[id(item)] = rows_of.get(id(item), 0) + 1
+            if start and not line.startswith(f"{word}@"):
+                guessed[id(item)] = start
             item.sizes[size] = item.sizes.get(size, 0) + qty
             item.amount = round((item.amount or 0) + amount, 2)
         previous = line
 
+    for item in po.lines:
+        # In a style's first row the colour's start is taken from the end of a line that holds other
+        # columns too. Another row of the same colour confirms it; a single row cannot.
+        if id(item) in guessed and rows_of[id(item)] == 1:
+            po.checks.append(
+                warning(
+                    "COLOUR_UNCONFIRMED",
+                    f"Line {item.key} {item.style}: check that the colour is {item.color_name!r}; "
+                    f"{guessed[id(item)]!r} was read from a wrapped line.",
+                    f"lines.{item.key}.color_name",
+                )
+            )
     if blocks[-1]:
         po.checks.append(error("NO_SUBTOTAL", f"Style {style or '?'}: its subtotal was not found.", "lines"))
     total = TOTAL.search(body)

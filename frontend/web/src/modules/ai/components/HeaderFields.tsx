@@ -70,8 +70,9 @@ export function HeaderFields({ draft, rows, editable, edits, onEdit }: Props) {
                   )}
                   {field.corrected && (
                     <Typography variant="caption" component="div" color="text.secondary">
-                      Corrected{field.corrected_by ? ` by ${field.corrected_by.name}` : ""}; read as{" "}
-                      {formatValue(field.extracted_value)}
+                      {field.value === field.extracted_value ? "Confirmed" : "Corrected"}
+                      {field.corrected_by ? ` by ${field.corrected_by.name}` : ""}
+                      {field.value !== field.extracted_value && `; read as ${formatValue(field.extracted_value)}`}
                     </Typography>
                   )}
                 </TableCell>

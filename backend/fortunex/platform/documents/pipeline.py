@@ -94,6 +94,16 @@ class WorkResult:
 
 # --- queue mechanics -------------------------------------------------------------------------------
 def _claim(now: datetime) -> DocumentJob | None:
+    """The next due job. A job whose worker died is taken over when its lease ends; after
+    ``MAX_ATTEMPTS`` it is FAILED instead, or one file could stop the queue."""
+    while True:
+        job = _claim_next(now)
+        if job is None or job.status == JobStatus.RUNNING:
+            return job
+        logger.error("document job %s (%s) was given up: its worker stopped", job.pk, job.stage)
+
+
+def _claim_next(now: datetime) -> DocumentJob | None:
     with transaction.atomic():
         job = (
             DocumentJob.objects.select_for_update(skip_locked=True)
@@ -106,6 +116,13 @@ def _claim(now: datetime) -> DocumentJob | None:
         )
         if job is None:
             return None
+        if job.attempts >= MAX_ATTEMPTS:
+            error = f"the worker stopped while handling this file, {job.attempts} times"
+            job.status, job.finished_at, job.lease_until = JobStatus.FAILED, now, None
+            job.last_error = error
+            job.save(update_fields=["status", "finished_at", "lease_until", "last_error"])
+            _block(job.version, VersionStatus.FAILED, f"Processing failed: {error}")
+            return job
         job.status = JobStatus.RUNNING
         job.attempts += 1
         job.lease_until = now + LEASE

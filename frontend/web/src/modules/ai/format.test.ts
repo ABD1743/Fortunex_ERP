@@ -30,6 +30,14 @@ describe("AI formatting", () => {
     expect(parseSizes("")).toBeUndefined();
     expect(sizesOf(draft.payload.lines ?? [])).toEqual(["S", "M", "L"]);
   });
+
+  it("lists sizes smallest first, whatever order the database returns", () => {
+    const sizes = (...names: string[]) => sizesOf([{ sizes: Object.fromEntries(names.map((n) => [n, 1])) }]);
+    expect(sizes("L", "M", "S", "XL", "XS", "XXL", "3XL")).toEqual(["XS", "S", "M", "L", "XL", "XXL", "3XL"]);
+    expect(sizes("3X", "1X", "L", "2XS")).toEqual(["2XS", "L", "1X", "3X"]);
+    expect(sizes("32/34", "32/30", "28/30", "30")).toEqual(["28/30", "30", "32/30", "32/34"]);
+    expect(sizes("S", "10", "8", "ONE SIZE")).toEqual(["8", "10", "ONE SIZE", "S"]);
+  });
 });
 
 describe("collectChanges", () => {

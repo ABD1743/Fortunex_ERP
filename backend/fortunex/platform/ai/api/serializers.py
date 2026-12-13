@@ -20,7 +20,12 @@ from fortunex.platform.ai.models import (
     ExtractionRun,
 )
 
-CHANGE_OP_CHOICES = [("replace", "Replace"), ("add_line", "Add line"), ("remove_line", "Remove line")]
+CHANGE_OP_CHOICES = [
+    ("replace", "Replace"),
+    ("add_line", "Add line"),
+    ("remove_line", "Remove line"),
+    ("confirm", "Confirm"),
+]
 
 
 def _user(user: Any) -> dict[str, str] | None:

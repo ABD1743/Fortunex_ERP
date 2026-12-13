@@ -18,7 +18,7 @@ from fortunex.docintel.evidence import (
     support,
 )
 from fortunex.docintel.prompts import BUILTIN_PROMPTS, EXTRACT_BUYER_ORDER_TEMPLATE, FENCE_END, render
-from fortunex.docintel.schemas import REQUIRED_FIELDS, matches, schema_for
+from fortunex.docintel.schemas import BUYER_ORDER, REQUIRED_FIELDS, in_schema_order, matches, schema_for
 
 HEADER = ["PARTY", "BUYER PO", "STYLE_NAME", "COLOR", "SIZE", "QUANTITY", "COST PRICE", "DELIVERY DATE",
           "ORDER DATE", "CURRENCY"]  # fmt: skip
@@ -43,6 +43,18 @@ def test_generic_order_sheet_is_used_only_for_typed_order_documents():
     found = recognise(source, doc_type="SALES_ORDER_EXCEL")
     assert found is not None
     assert (found.reader, found.needs_file) == ("order_sheet", False)
+
+
+def test_a_packing_list_is_not_read_as_an_order_even_when_a_person_says_it_is_one():
+    """Carton numbers or weights: what was packed. The order columns are there too."""
+
+    def sheet(*header: str) -> SourceDocument:
+        return SourceDocument(name="x.xlsx", kind="XLSX", sheets=(Grid("S", [list(header)]),))
+
+    order = ("STYLE", "COLOR", "ORDER QTY", "PO NO")
+    assert recognise(sheet(*order), doc_type="SALES_ORDER_EXCEL") is not None
+    assert recognise(sheet(*order, "CTN NO"), doc_type="SALES_ORDER_EXCEL") is None
+    assert recognise(sheet(*order, "NET WHT (LBS)", "GRS. WHT (LBS)"), doc_type="SALES_ORDER_EXCEL") is None
 
 
 def test_order_sheet_groups_rows_into_orders_and_lines():
@@ -125,3 +137,16 @@ def test_prompt_render_fences_the_document_and_never_rescans_it():
 def test_builtin_prompts_have_unique_keys():
     keys = [p.key for p in BUILTIN_PROMPTS]
     assert len(keys) == len(set(keys))
+
+
+def test_a_stored_order_gets_its_fields_back_in_schema_order():
+    stored = {
+        "eta": None,
+        "other": 1,
+        "lines": [{"key": "L001", "sizes": {"M": 1, "S": 2}, "style": "A"}],
+        "po_number": "1",
+    }
+    ordered = in_schema_order(BUYER_ORDER, stored)
+    assert ordered == stored
+    assert list(ordered) == ["po_number", "eta", "lines", "other"]
+    assert list(ordered["lines"][0]) == ["key", "style", "sizes"]

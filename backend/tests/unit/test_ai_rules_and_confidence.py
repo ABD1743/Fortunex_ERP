@@ -8,6 +8,7 @@ import pytest
 
 from fortunex.platform.ai import order_rules  # noqa: F401 - registers the BUYER_ORDER rules
 from fortunex.platform.ai.domain.confidence import FieldScore, band, draft_confidence, rule_cap
+from fortunex.platform.ai.domain.dedupe import base_number, order_key, po_key
 from fortunex.platform.ai.domain.rules import Band, DraftStatus, check_draft_transition
 from fortunex.platform.rules import engine
 from fortunex.platform.rules.engine import Finding, Outcome, RuleContext, RuleSettingValue, Severity
@@ -162,3 +163,50 @@ def test_draft_state_machine():
         check_draft_transition(DraftStatus.READY_FOR_REVIEW, DraftStatus.SAVED)  # never without approval
     with pytest.raises(InvalidStateTransition):
         check_draft_transition(DraftStatus.SAVED, DraftStatus.READY_FOR_REVIEW)
+
+
+# --- one order, one key ----------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("a", "b", "same"),
+    [
+        ("PO-77", "po 77", True),
+        ("09838-00", "0983800", True),
+        ("PO#4501234567", "PO 4501234567", True),
+        ("4501\u20111", "4501-1", True),  # a non-breaking hyphen pasted from a PDF
+        ("4501/1", "4501/2", False),  # two deliveries of one PO
+        ("4501/1", "45011", False),
+        ("MV27PE1FOT-1", "MV27PE1FOT-2", False),
+    ],
+)
+def test_po_numbers_are_compared_without_their_punctuation(a, b, same):
+    assert (po_key(a) == po_key(b)) is same
+
+
+def test_order_key_prefers_the_matched_buyer():
+    matched = {"buyer_name": {"id": "p1", "score": 95}}
+    weak = {"buyer_name": {"id": "p1", "score": 60}}
+    one = order_key("BUYER_ORDER", {"po_number": "PO-1", "buyer_name": "FALABELLA S.A."}, matched)
+    two = order_key("BUYER_ORDER", {"po_number": "PO 1", "buyer_name": "Falabella Retail"}, matched)
+    assert one == two == "party:p1|PO1"
+    assert order_key("BUYER_ORDER", {"po_number": "PO-1", "buyer_name": "Falabella S.A."}, weak) == (
+        "name:FALABELLASA|PO1"
+    )
+    assert order_key("BUYER_ORDER", {"po_number": " ", "buyer_name": "X"}, {}) == ""
+    assert base_number("MV27CL1FOT-4") == base_number("MV27CL1FOT/1") == "MV27CL1FOT"
+
+
+def test_new_order_rules_cannot_be_switched_off():
+    for code in ("ORD-ALREADY-ORDERED", "ORD-NOT-IN-DOCUMENT"):
+        found = engine.find(code)
+        assert found is not None
+        assert found.locked
+        assert found.severity is Severity.ERROR
+
+
+def test_a_buyer_name_that_is_not_printed_is_left_to_master_data():
+    facts = {"unsupported": [{"path": "buyer_name", "value": "X"}, {"path": "season", "value": "SS27"}]}
+    results = by_code(engine.evaluate("BUYER_ORDER", order(), order_ctx(**facts)))
+    assert results["ORD-NOT-IN-DOCUMENT"].outcome == Outcome.PASS
+    facts = {"unsupported": [{"path": "lines.L001.sizes.M", "value": 10}]}
+    results = by_code(engine.evaluate("BUYER_ORDER", order(), order_ctx(**facts)))
+    assert results["ORD-NOT-IN-DOCUMENT"].paths == ("lines.L001.sizes.M",)

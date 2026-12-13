@@ -53,6 +53,8 @@ class DraftStatus(StrEnum):
 
 
 FINAL_DRAFT_STATUSES = frozenset({DraftStatus.SAVED, DraftStatus.REJECTED, DraftStatus.SUPERSEDED})
+#: A draft that is on its way into the ERP, or already there: its order is taken.
+COMMITTED_DRAFT_STATUSES = frozenset({DraftStatus.PENDING_APPROVAL, DraftStatus.SAVED})
 OPEN_DRAFT_STATUSES = frozenset({DraftStatus.READY_FOR_REVIEW, DraftStatus.PENDING_APPROVAL})
 
 _DRAFT_TRANSITIONS: dict[DraftStatus, frozenset[DraftStatus]] = {
@@ -104,3 +106,4 @@ class ChangeOp(StrEnum):
     REPLACE = "replace"
     ADD_LINE = "add_line"
     REMOVE_LINE = "remove_line"
+    CONFIRM = "confirm"  # a person checked the value against the document and it is right

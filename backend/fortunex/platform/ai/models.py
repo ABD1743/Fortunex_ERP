@@ -21,6 +21,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from fortunex.platform.ai.domain.rules import (
+    COMMITTED_DRAFT_STATUSES,
     DEFAULT_AMBER,
     DEFAULT_GREEN,
     AutonomyLevel,
@@ -235,6 +236,12 @@ class Draft(CompanyScopedModel):
     engine = models.CharField(max_length=12, choices=ENGINE_CHOICES)
     reader = models.CharField(max_length=40, blank=True, default="")
     reference = models.CharField(max_length=60, help_text="PO number or other business key")
+    dedupe_key = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        help_text="Buyer and PO number, normalised: one order, one key",
+    )
     title = models.CharField(max_length=200)
     extracted_payload = models.JSONField(help_text="As the engine produced it; never changed")
     payload = models.JSONField(help_text="Current payload, with reviewers' corrections")
@@ -271,6 +278,12 @@ class Draft(CompanyScopedModel):
         ordering = ("-created_at",)
         constraints = [
             models.UniqueConstraint(fields=["run", "record_no"], name="ai_draft_record_uq"),
+            # One order, one record: a PO that waits for approval or is saved cannot be sent again.
+            models.UniqueConstraint(
+                fields=["company", "dedupe_key"],
+                condition=Q(status__in=sorted(s.value for s in COMMITTED_DRAFT_STATUSES)) & ~Q(dedupe_key=""),
+                name="ai_draft_order_uq",
+            ),
             models.CheckConstraint(condition=_in("status", DraftStatus), name="ai_draft_status_chk"),
             models.CheckConstraint(condition=_in("band", Band), name="ai_draft_band_chk"),
             models.CheckConstraint(condition=_in("engine", Engine), name="ai_draft_engine_chk"),
@@ -303,6 +316,7 @@ class Draft(CompanyScopedModel):
             models.Index(fields=["company", "status", "-created_at"], name="ai_draft_inbox_ix"),
             models.Index(fields=["document", "status"], name="ai_draft_document_ix"),
             models.Index(fields=["company", "doc_type", "reference"], name="ai_draft_reference_ix"),
+            models.Index(fields=["company", "dedupe_key"], name="ai_draft_dedupe_ix"),
         ]
 
     def __str__(self) -> str:

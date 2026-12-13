@@ -13,7 +13,14 @@ from datetime import date
 
 from fortunex.docintel.model import BuyerOrder, OrderLine, error, line_key, warning
 from fortunex.docintel.source import Grid, SourceDocument
-from fortunex.docintel.values import COUNTRY, key, number, parse_date
+from fortunex.docintel.values import (
+    COUNTRY,
+    is_packing_header,
+    is_proforma_title,
+    key,
+    number,
+    parse_date,
+)
 
 KEY = "order_sheet"
 ACCEPTS = ("SALES_ORDER_EXCEL", "BUYER_PO")
@@ -69,6 +76,8 @@ def _find_header(rows: list[list[str]]) -> _Header | None:
             # but no order number: it is a label file, not an order
             if "po" not in cols and "order_no" not in cols and any(k in UPC_KEYS for k in keys):
                 return None
+            if is_packing_header(row):  # what was packed, carton by carton, is not an order
+                return None
             return _Header(ri, cols)
     return None
 
@@ -76,8 +85,8 @@ def _find_header(rows: list[list[str]]) -> _Header | None:
 def _invoice_title(sheets: tuple[Grid, ...]) -> bool:
     """A factory's commercial invoice has PO, style, size and quantity columns too, but is no order.
     Its title tells: a cell that says only COMMERCIAL INVOICE. A buyer's PROFORMA INVOICE is an order."""
-    tops = {key(c) for sheet in sheets for r in sheet.rows[:15] for c in r}
-    return "COMMERCIALINVOICE" in tops and not any("PROFORMA" in k for k in tops)
+    tops = {c for sheet in sheets for r in sheet.rows[:15] for c in r}
+    return any(key(c) == "COMMERCIALINVOICE" for c in tops) and not any(is_proforma_title(c) for c in tops)
 
 
 def recognises(source: SourceDocument) -> bool:

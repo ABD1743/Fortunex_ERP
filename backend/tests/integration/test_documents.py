@@ -91,7 +91,7 @@ def make_docx(*paragraphs: str) -> bytes:
 PO_LINES = (
     "PURCHASE ORDER",
     "PO NO: 4501234567",
-    "Ship date: 15/05/2026  Delivery terms: FOB Chittagong",
+    "Ship date: 15/05/2027  Delivery terms: FOB Chittagong",
     "Style No: FX-1001  Colour: NAVY  Quantity 12000 pcs  Unit price USD 4.25",
 )
 

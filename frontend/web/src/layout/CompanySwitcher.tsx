@@ -18,6 +18,7 @@ export function CompanySwitcher() {
         onClick={(e) => setAnchor(e.currentTarget)}
         aria-label="Change company"
         disabled={companies.length < 2}
+        sx={{ "&.Mui-disabled": { color: "inherit" } }} // one company: nothing to choose, still readable
       >
         {activeCompany?.code ?? "Company"}
       </Button>

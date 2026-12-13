@@ -138,6 +138,20 @@ def schema_for(doc_type: str) -> tuple[str, dict[str, Any]] | None:
     return (name, SCHEMAS[name]) if name else None
 
 
+def in_schema_order(schema: dict[str, Any], value: Any) -> Any:
+    """The same value with its keys in the schema's order; keys the schema does not name stay last.
+
+    Records are stored as PostgreSQL ``jsonb``, which does not keep the order of keys."""
+    if isinstance(value, list):
+        items = schema.get("items")
+        return [in_schema_order(items, v) for v in value] if isinstance(items, dict) else value
+    properties = schema.get("properties")
+    if not isinstance(value, dict) or not isinstance(properties, dict):
+        return value
+    keys = [k for k in properties if k in value] + [k for k in value if k not in properties]
+    return {k: in_schema_order(properties.get(k, {}), value[k]) for k in keys}
+
+
 def schema_hash(schema: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(schema, sort_keys=True).encode()).hexdigest()
 

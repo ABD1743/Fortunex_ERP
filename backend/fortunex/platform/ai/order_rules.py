@@ -11,11 +11,13 @@ from collections.abc import Iterator, Mapping
 from datetime import date
 from typing import Any
 
-from fortunex.docintel.schemas import label
+from fortunex.docintel.schemas import REQUIRED_FIELDS, label, matches
 from fortunex.platform.ai.domain.confidence import covers
+from fortunex.platform.ai.domain.rules import COMMITTED_DRAFT_STATUSES, DraftStatus
 from fortunex.platform.rules.engine import BoundRule, Finding, Severity, rule
 
 SUBJECT = "BUYER_ORDER"
+NOT_IN_DOCUMENT = "ORD-NOT-IN-DOCUMENT"
 
 
 def _num(value: Any) -> float | None:
@@ -184,12 +186,76 @@ def _matched(payload: Mapping[str, Any], r: BoundRule, path: str, kind: str, wha
 
 @rule(
     SUBJECT,
+    code="ORD-ALREADY-ORDERED",
+    severity=Severity.ERROR,
+    description="The PO is not already saved in the ERP or waiting for approval",
+    locked=True,
+)
+def already_ordered(payload: Mapping[str, Any], r: BoundRule) -> Iterator[Finding]:
+    """One PO is booked once. A revised PO changes the saved order; it does not make a second one."""
+    for other in r.fact("duplicates", ()) or ():
+        if other["status"] not in COMMITTED_DRAFT_STATUSES:
+            continue
+        where = (
+            f"saved as {other.get('ref') or other['title']}: for a revised PO, change that record"
+            if other["status"] == DraftStatus.SAVED
+            else f"waiting for approval as {other['title']}"
+        )
+        yield Finding(
+            f"PO {payload.get('po_number')} of this buyer is already {where}. Reject this draft.",
+            ("po_number",),
+        )
+
+
+@rule(
+    SUBJECT,
+    code="ORD-SAME-ORDER",
+    severity=Severity.WARNING,
+    description="The order is not already here under another document number (proforma and PO)",
+)
+def same_order(payload: Mapping[str, Any], r: BoundRule) -> Iterator[Finding]:
+    for other in r.fact("same_order", ()) or ():
+        yield Finding(
+            f"{other['title']} has the same pieces and amount under number {other['po']}: a proforma and "
+            "its PO are one order. Send only one of them for approval.",
+            ("po_number",),
+        )
+
+
+#: A value the engine could not find in the document matters most in these fields. The buyer is
+#: left out: it is checked against master data, and buyers print their name in many ways.
+MUST_BE_IN_DOCUMENT = tuple(p for p in REQUIRED_FIELDS[SUBJECT] if p != "buyer_name")
+
+
+@rule(
+    SUBJECT,
+    code=NOT_IN_DOCUMENT,
+    severity=Severity.ERROR,
+    description="Every value the AI read is printed in the document, or a person confirmed it",
+    locked=True,
+)
+def printed_in_document(payload: Mapping[str, Any], r: BoundRule) -> Iterator[Finding]:
+    """The AI never supplies a price, a quantity or a date: a value that is not in the document goes
+    no further until a person corrects it, or confirms it against the document."""
+    for item in r.fact("unsupported", ()) or ():
+        path = item["path"]
+        if any(matches(p, path) for p in MUST_BE_IN_DOCUMENT):
+            yield Finding(
+                f"{label(path)}: {item['value']} was not found in the document. Correct it, or confirm it.",
+                (path,),
+            )
+
+
+@rule(
+    SUBJECT,
     code="ORD-DUPLICATE-PO",
     severity=Severity.WARNING,
     description="The PO was not received before from the same buyer",
 )
 def duplicate(payload: Mapping[str, Any], r: BoundRule) -> Iterator[Finding]:
     for other in r.fact("duplicates", ()) or ():
+        if other["status"] in COMMITTED_DRAFT_STATUSES:
+            continue  # ORD-ALREADY-ORDERED
         yield Finding(
             f"PO {payload.get('po_number')} of this buyer is already in draft {other['title']} "
             f"({other['status'].replace('_', ' ').lower()}): a revised PO or a re-send?",

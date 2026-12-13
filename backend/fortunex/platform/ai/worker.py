@@ -123,6 +123,16 @@ class WorkResult:
 
 
 def _claim(now: datetime) -> ExtractionRun | None:
+    """The next due run. A run whose worker died (out of memory, a restart) is taken over when its
+    lease ends; after ``MAX_ATTEMPTS`` it is FAILED instead, or one file could stop the queue."""
+    while True:
+        run = _claim_next(now)
+        if run is None or run.status == RunStatus.RUNNING:
+            return run
+        logger.error("AI run %s was given up: its worker stopped %s times", run.pk, run.attempts)
+
+
+def _claim_next(now: datetime) -> ExtractionRun | None:
     with transaction.atomic():
         run = (
             ExtractionRun.objects.select_for_update(skip_locked=True)
@@ -135,6 +145,15 @@ def _claim(now: datetime) -> ExtractionRun | None:
         )
         if run is None:
             return None
+        if run.attempts >= MAX_ATTEMPTS:
+            _close(
+                run,
+                RunStatus.FAILED,
+                code="worker_stopped",
+                message=f"The worker stopped while reading this document, {run.attempts} times. "
+                "Enter it by hand, or ask IT to look at the file.",
+            )
+            return run
         run.status, run.attempts, run.lease_until = RunStatus.RUNNING, run.attempts + 1, now + LEASE
         run.started_at = run.started_at or now
         run.save(update_fields=["status", "attempts", "lease_until", "started_at"])

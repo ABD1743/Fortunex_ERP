@@ -111,9 +111,36 @@ export function confidenceText(confidence: number): string {
   return `${Math.round(confidence)}%`;
 }
 
-/** Every size on the order, in the order the document lists them. */
+const LETTER_SIZE = /^(\d?)(X*)(S|M|L)$/;
+const PLUS_SIZE = /^(\d)X$/;
+const bySize = new Intl.Collator("en", { numeric: true }).compare;
+
+/** Place of a letter size: … XXS, XS, S, M, L, XL, 2XL, 3XL …; undefined for any other size. */
+function letterRank(size: string): number | undefined {
+  const text = size.trim().toUpperCase();
+  const plus = PLUS_SIZE.exec(text);
+  if (plus) return 2 + Number(plus[1]);
+  const letter = LETTER_SIZE.exec(text);
+  if (!letter) return undefined;
+  const [, digits = "", xs = "", base] = letter;
+  if (base === "M") return digits || xs ? undefined : 1;
+  if (digits && !xs) return undefined;
+  const steps = digits ? Number(digits) : xs.length;
+  return base === "S" ? -steps : 2 + steps;
+}
+
+/**
+ * Every size on the order, smallest first as garment people read them: numbers (28, 30, 30/32), then
+ * letters (S, M, L, XL). Neither PostgreSQL jsonb nor JavaScript keeps the order of the document.
+ */
 export function sizesOf(lines: { sizes?: Record<string, number> }[]): string[] {
-  return [...new Set(lines.flatMap((line) => Object.keys(line.sizes ?? {})))];
+  const sizes = [...new Set(lines.flatMap((line) => Object.keys(line.sizes ?? {})))];
+  return sizes.sort((a, b) => {
+    const [left, right] = [letterRank(a), letterRank(b)];
+    if (left !== undefined && right !== undefined) return left - right || bySize(a, b);
+    if (left !== undefined) return 1;
+    return right !== undefined ? -1 : bySize(a, b);
+  });
 }
 
 /** "S=10, M=20" → {S: 10, M: 20}; ``undefined`` when it cannot be read. */

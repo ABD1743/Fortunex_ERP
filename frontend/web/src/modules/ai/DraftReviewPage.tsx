@@ -5,7 +5,7 @@ import { Link as RouterLink, useParams } from "react-router";
 import { VersionText } from "@/modules/documents/components/VersionText";
 import { ProblemAlert } from "@/shared/components/ProblemAlert";
 
-import { useCorrectDraft, useDraft, useSubmitDraft } from "./api";
+import { useCorrectDraft, useDraft, useRecheckDraft, useSubmitDraft } from "./api";
 import { collectChanges, type NewLine } from "./changes";
 import { BandChip, DraftStatusChip } from "./components/Chips";
 import { Findings, MutationProblem, StatusAlert } from "./components/Findings";
@@ -34,6 +34,7 @@ function DraftView({ draft }: { draft: DraftDetail }) {
   const [added, setAdded] = useState<NewLine[]>([]);
   const [dialog, setDialog] = useState<"reject" | "line" | null>(null);
   const correct = useCorrectDraft(draft.id);
+  const recheck = useRecheckDraft(draft.id);
   const submit = useSubmitDraft(draft.id);
 
   const fields = useMemo(() => new Map(draft.fields.map((f) => [f.path, f])), [draft.fields]);
@@ -41,7 +42,7 @@ function DraftView({ draft }: { draft: DraftDetail }) {
   const editable = draft.status === "READY_FOR_REVIEW";
   const { changes, invalid } = collectChanges(edits, removed, added, fields);
   const dirty = changes.length > 0 || invalid;
-  const busy = correct.isPending || submit.isPending;
+  const busy = correct.isPending || recheck.isPending || submit.isPending;
 
   const edit = (path: string, text: string) => setEdits((current) => ({ ...current, [path]: text }));
   const toggleRemove = (key: string) =>
@@ -96,6 +97,9 @@ function DraftView({ draft }: { draft: DraftDetail }) {
             <Button variant="outlined" color="error" disabled={busy} onClick={() => setDialog("reject")}>
               Reject
             </Button>
+            <Button variant="outlined" disabled={busy} onClick={() => recheck.mutate(draft.row_version)}>
+              Check again
+            </Button>
             <Button
               variant="contained"
               disabled={busy || draft.blocking || !draft.target}
@@ -107,9 +111,16 @@ function DraftView({ draft }: { draft: DraftDetail }) {
         )}
       </Stack>
 
-      <MutationProblem error={correct.error ?? submit.error} />
+      <MutationProblem error={correct.error ?? recheck.error ?? submit.error} />
       <StatusAlert draft={draft} />
-      <Findings draft={draft} />
+      <Findings
+        draft={draft}
+        onConfirm={
+          editable && !dirty && !busy
+            ? (path) => correct.mutate({ row_version: draft.row_version, changes: [{ op: "confirm", path }] })
+            : undefined
+        }
+      />
 
       <Grid container spacing={2}>
         <Grid size={{ xs: 12, lg: 7 }}>
