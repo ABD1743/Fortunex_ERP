@@ -185,17 +185,20 @@ def _read_pdf(path: Path, result: ReadResult, budget: _Budget) -> None:
 def _read_xlsx(path: Path, result: ReadResult, budget: _Budget) -> None:
     from openpyxl import load_workbook
 
-    try:
-        wb = load_workbook(path, read_only=True, data_only=True, keep_links=False)
-    except Exception as exc:
-        raise UnreadableFile(f"The workbook could not be opened ({type(exc).__name__}).") from exc
-    try:
-        for ws in wb.worksheets:
-            sheet = _grid(ws.title, ws.iter_rows(values_only=True), result.notes, budget)
-            if sheet:
-                result.sheets.append(sheet)
-    finally:
-        wb.close()
+    # openpyxl refuses a path without an Excel extension, and stored files have no name: give it the
+    # open file. The kind was already checked by content when the file was taken in.
+    with open(path, "rb") as f:
+        try:
+            wb = load_workbook(f, read_only=True, data_only=True, keep_links=False)
+        except Exception as exc:
+            raise UnreadableFile(f"The workbook could not be opened ({type(exc).__name__}).") from exc
+        try:
+            for ws in wb.worksheets:
+                sheet = _grid(ws.title, ws.iter_rows(values_only=True), result.notes, budget)
+                if sheet:
+                    result.sheets.append(sheet)
+        finally:
+            wb.close()
 
 
 def _html_rows(text: str) -> list[list[str]]:
@@ -315,7 +318,9 @@ def _read_image(path: Path, result: ReadResult, budget: _Budget) -> None:
     except Image.DecompressionBombError as exc:
         raise UnreadableFile("The image is too large to read.") from exc
     except Exception as exc:  # Pillow cannot open HEIF without a plugin; OCR still reads it
-        if path.suffix.lower() not in (".heic", ".heif"):
+        with open(path, "rb") as f:
+            is_heif = sniff(f.read(4096)).detail == "heif"  # by content: stored files have no extension
+        if not is_heif:
             raise UnreadableFile(f"The image could not be opened ({type(exc).__name__}).") from exc
         frames = 1
     for n in range(1, min(frames, MAX_PAGES) + 1):
