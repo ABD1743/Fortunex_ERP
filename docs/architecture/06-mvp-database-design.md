@@ -86,16 +86,18 @@ Types: `money` = `numeric(18,4)`, `qty` = `numeric(18,4)`, `rate` = `numeric(18,
 
 ### core.company_bank_account
 [B][C][A] · `bank_party_id FK core.party` (role BANK) · `branch_name` · `swift_code varchar(11)` · `account_no_masked varchar(40)` · `account_no_enc bytea` · `currency char(3)` (one row per currency, even on a multi-currency account) · `purpose` CHECK in (`COLLECTION`,`PAYMENT`,`BOTH`) · `is_default_collection bool`
+*Built 13 December 2026 ([guide](../modules/company-banks.md)), with `beneficiary_name`, `bank_address`, `iban_masked`, `iban_enc`, `numbers_differ`, `is_active`, `details_changed_by`, `verified_by`, `verified_at`. `currency` is empty when the bank's document states none.*
 
 ### core.location  (office / branch)
 [B][C][A] · `code` UNIQUE (company_id, code) · `name` · `location_type` CHECK in (`HEAD_OFFICE`,`OFFICE`,`LIAISON_OFFICE`,`SAMPLING_UNIT`) · `country_code` · `timezone` · `address jsonb` · UNIQUE (company_id, id)
 *The Dhaka liaison office is one location used by all teams. The location belongs to Fortunex Ltd (FX); staff create documents for any entity they have access to.*
 
 ### core.business_team
-[B][G][A] · `code` (`VANDANA`, `AMIT`, `RANI`, `REEMA`, `SAIFUR`, `RUPA`, `ARUN`) · `name` · `head_user_id FK adm.user` (Business Head / VP) · `product_focus varchar(100)` · UNIQUE (group_id, code)
+[B][G][A] · `code` (`VANDANA`, `AMIT`, `RANI`, `REEMA`, `SAIFUR`, `RUPA`, `ARUN`) · `name` · `product_focus varchar(100)` · `is_active` · UNIQUE (group_id, code)
+*Changed: no `head_user_id`; the head is the member with `team_role = HEAD`, because a team can have two ([design](../modules/role-and-data-scope.md)).*
 
 ### core.business_team_member
-[B][G] · `business_team_id FK` · `user_id FK` · `team_role` CHECK in (`HEAD`,`MANAGER`,`MERCHANT`,`PD`,`PRODUCTION`,`DATA_ENTRY`,`TECHNICAL`) · `valid_from` · `valid_to` · UNIQUE (business_team_id, user_id, valid_from)
+[B][G] · `business_team_id FK` · `user_id FK` · `team_role` CHECK in (`HEAD`,`MANAGER`,`MERCHANT`,`PD`,`PRODUCTION`,`DATA_ENTRY`,`TECHNICAL`) · `valid_from` · `valid_to` · no overlapping membership of the same person (EXCLUDE with `btree_gist`)
 
 ### core.department
 [B][G][A] · `code` · `name` · `parent_id` · controlled list (Merchandising, Quality Assurance, Commercial, Accounts & Finance, Internal Audit, Design & Development, Technical, Admin, HR, IT, Compliance)
@@ -184,7 +186,7 @@ As v0.9: `size_range(code e.g. A-XXS-5XL, name)`, `size(size_range_id, size_code
 [B][G] · `party_id` · `role` CHECK in (`CUSTOMER`,`BRAND`,`END_CUSTOMER`,`FACTORY`,`MATERIAL_SUPPLIER`,`FORWARDER`,`CARRIER`,`CUSTOMS_BROKER`,`TRUCKER`,`CFS`,`BANK`,`TEST_LAB`,`INSPECTION_AGENCY`,`COURIER`) · UNIQUE (party_id, role)
 
 ### core.party_company
-[B][G] · `party_id` · `company_id` · UNIQUE (party_id, company_id). `default_business_team_id` follows with business teams.
+[B][G] · `party_id` · `company_id` · UNIQUE (party_id, company_id). Which teams serve a buyer is in `core.business_team_customer` ([design](../modules/role-and-data-scope.md#4-database)): one buyer can have several teams (Walmart USA has three).
 
 ### core.party_address / core.party_contact
 [B][G] · address: `address_type` CHECK in (`BILLING`,`SHIPPING`,`FACTORY`,`OFFICE`,`NOTIFY`,`WAREHOUSE_DC`), `label` (e.g. "DC 6094"), line1 and city required (CHECK), line2, state, postal_code, `country_code FK`, `is_default` — partial UNIQUE (party, address_type) WHERE is_default. Contact: name (CHECK not blank), job_title, email, phone, `receives_documents` (needs an e-mail), `is_primary` — partial UNIQUE (party) WHERE is_primary.
@@ -223,11 +225,11 @@ As v0.9.
 
 ## 7.5 Schema `adm` — identity & access
 
-As v0.9 (`user` linked to Entra ID, `permission`, `role`, `role_permission`, `user_company_access`, `user_role`, `delegation`, `import_job`, `system_setting`), with these changes:
+As v0.9 (`user` linked to Entra ID, `permission`, `role`, `role_permission`, `user_company_access`, `user_role`, `delegation`, `import_job`, `system_setting`), with the changes below. **Columns, constraints and RLS of the role, scope, team and delegation tables: [Role & Data Scope design](../modules/role-and-data-scope.md#4-database)** (tables built 13 December 2026).
 
 ### adm.data_scope
-[B][G] · `user_id` · `company_id NULL` · `scope_type` CHECK in (`ALL`,`BUSINESS_TEAM`,`CUSTOMER`,`OWN_RECORDS`) · `business_team_id FK NULL` · `party_id FK NULL`
-*Typical: a merchant gets `BUSINESS_TEAM = RANI`; a Business Head gets their team; Management and Commercial get `ALL`.*
+[B][G] · `user_id` · `company_id NULL` · `scope_type` CHECK in (`BUSINESS_TEAM`,`CUSTOMER`) · `business_team_id FK NULL` · `party_id FK NULL` · `access` CHECK in (`VIEW`,`WORK`) · validity, reason, revocation
+*Extra access only. The normal scope comes from the role (`adm.role.default_scope`: `ALL`, `BUSINESS_TEAM`, `OWN_RECORDS`, `NONE`) and from team membership: merchants and Business Heads see their team; Management and Commercial see `ALL`.*
 
 ### adm.role (seeded system roles, from the SOP)
 `MANAGEMENT`, `BUSINESS_HEAD`, `MERCH_MANAGER`, `MERCHANT`, `DATA_ENTRY`, `PD_MANAGER`, `PRODUCTION_MANAGER`, `TECHNICAL`, `QA`, `RL_TEAM`, `INTERNAL_AUDIT`, `COMMERCIAL_HEAD`, `COMMERCIAL_EXEC`, `ACCOUNTS_HEAD`, `ACCOUNTS_EXEC`, `HR`, `SYSTEM_ADMIN`, `VIEWER`.

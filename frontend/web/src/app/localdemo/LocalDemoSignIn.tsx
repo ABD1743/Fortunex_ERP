@@ -1,6 +1,7 @@
 import { Alert, Box, Button, List, ListItemButton, ListItemText, Paper, Typography } from "@mui/material";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
+import { Logo } from "@/design-system/Logo";
 import { activeCompanyStore } from "@/shared/api/activeCompanyStore";
 import { AuthContext, type AuthSession } from "@/shared/auth/authContext";
 
@@ -75,9 +76,12 @@ function PeoplePicker({ onChoose }: { onChoose: (person: DemoPerson) => void }) 
   }
   if (!people) return <Centered text="Starting the demo…" />;
   return (
-    <Paper sx={{ maxWidth: 480, mx: "auto", mt: 10, p: 3 }}>
-      <Typography variant="h1">Fortunex ERP</Typography>
-      <Typography color="text.secondary" sx={{ mt: 1 }}>
+    <Paper sx={{ maxWidth: 480, mx: { xs: 2, sm: "auto" }, my: { xs: 2, sm: 8 }, p: { xs: 2, sm: 4 } }}>
+      <Logo variant="stacked" height={140} sx={{ mx: "auto", mb: 3 }} />
+      <Typography variant="h1" align="center">
+        Fortunex ERP
+      </Typography>
+      <Typography color="text.secondary" align="center" sx={{ mt: 1 }}>
         Local demo on this computer. Choose who you are:
       </Typography>
       <List>

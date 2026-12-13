@@ -34,6 +34,10 @@ param dbAppPassword string
 @secure()
 param djangoSecretKey string
 
+@description('Fernet keys for encrypted columns such as bank account numbers, newest first, comma separated')
+@secure()
+param fieldEncryptionKeys string
+
 @description('Web app address used in notification e-mail links, e.g. https://erp.fortunex.example. Empty: no e-mail.')
 param webBaseUrl string = ''
 
@@ -97,6 +101,7 @@ module secrets 'modules/keyvault.bicep' = {
       'db-admin-password': postgresAdminPassword
       'db-app-password': dbAppPassword
       'django-secret-key': djangoSecretKey
+      'field-encryption-keys': fieldEncryptionKeys
     }
   }
 }

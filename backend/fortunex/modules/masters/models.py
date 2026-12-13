@@ -18,6 +18,7 @@ from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 from django.db.models import F, Q
 
+from fortunex.modules.masters.domain.banking import MAX_MASKED, SWIFT_SQL, BankPurpose
 from fortunex.modules.masters.domain.rules import (
     CODE_SQL,
     COUNTRY_SQL,
@@ -43,6 +44,7 @@ from fortunex.modules.masters.domain.rules import (
 from fortunex.shared_kernel.infrastructure.models import (
     AIProvenanceMixin,
     BaseModel,
+    CompanyScopedModel,
     GroupScopedModel,
     schema_table,
 )
@@ -65,6 +67,7 @@ SEASON_TYPE_CHOICES = _choices(SeasonType)
 RATE_TYPE_CHOICES = _choices(RateType)
 CAPABILITY_CHOICES = _choices(FactoryCapability)
 MATERIAL_CHOICES = _choices(MaterialCategory)
+BANK_PURPOSE_CHOICES = _choices(BankPurpose)
 MANUAL_STATUS_CHOICES = [c for c in PARTY_STATUS_CHOICES if c[0] in MANUAL_TRANSITIONS]
 
 
@@ -209,6 +212,32 @@ class PartyCompany(GroupScopedModel):
     class Meta:
         db_table = schema_table("core", "party_company")
         constraints = [models.UniqueConstraint(fields=["party", "company"], name="party_company_uq")]
+
+
+class BusinessTeamCustomer(GroupScopedModel):
+    """Which business teams serve a buyer. One buyer can have several (Walmart USA has three)."""
+
+    business_team = models.ForeignKey("access.BusinessTeam", on_delete=models.PROTECT, related_name="+")
+    party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="business_teams")
+    company = models.ForeignKey(
+        "tenancy.Company",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Empty = for every company",
+    )
+    note = models.CharField(max_length=200, blank=True, default="")
+
+    class Meta:
+        db_table = schema_table("core", "business_team_customer")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["business_team", "party", "company"],
+                name="business_team_customer_uq",
+                nulls_distinct=False,
+            )
+        ]
 
 
 class PartyAddress(GroupScopedModel):
@@ -410,3 +439,91 @@ class ExchangeRate(GroupScopedModel):
                 name="exchange_rate_lookup_ix",
             )
         ]
+
+
+# --- bank accounts of the group's own companies ----------------------------------------------------
+class CompanyBankAccount(CompanyScopedModel):
+    """Where a selling entity is paid and pays from (printed on its invoices).
+
+    Numbers are stored encrypted; only the masked form is readable without ``masters.view_bank_numbers``.
+    Wrong bank details send money to a stranger, so a second person verifies them, and every change
+    of them takes the verification away. Only verified, active accounts may go on a document.
+    """
+
+    audit_masked_fields = frozenset({"account_no_enc", "iban_enc"})
+
+    bank = models.ForeignKey(
+        Party, on_delete=models.PROTECT, related_name="+", db_column="bank_party_id", help_text="Role BANK"
+    )
+    beneficiary_name = models.CharField(max_length=MAX_NAME, help_text="Account holder as the bank writes it")
+    branch_name = models.CharField(max_length=100, blank=True, default="")
+    bank_address = models.CharField(max_length=300, blank=True, default="")
+    swift_code = models.CharField(max_length=11)
+    account_no_masked = models.CharField(max_length=MAX_MASKED, blank=True, default="", editable=False)
+    account_no_enc = models.BinaryField(null=True)
+    iban_masked = models.CharField(max_length=MAX_MASKED, blank=True, default="", editable=False)
+    iban_enc = models.BinaryField(null=True)
+    numbers_differ = models.BooleanField(
+        default=False, editable=False, help_text="The IBAN does not contain the account number"
+    )
+    currency = models.ForeignKey(
+        Currency, to_field="code", db_column="currency", on_delete=models.PROTECT, related_name="+",
+        null=True, blank=True, help_text="One row per currency; empty = not stated by the bank details",
+    )  # fmt: skip
+    purpose = models.CharField(max_length=10, choices=BANK_PURPOSE_CHOICES, default=BankPurpose.BOTH.value)
+    is_default_collection = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    details_changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+",
+        db_column="details_changed_by", help_text="Who last entered the bank details",
+    )  # fmt: skip
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+", null=True, blank=True,
+        db_column="verified_by",
+    )  # fmt: skip
+    verified_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = schema_table("core", "company_bank_account")
+        ordering = ("created_at",)
+        constraints = [
+            models.CheckConstraint(condition=Q(swift_code__regex=SWIFT_SQL), name="company_bank_swift_chk"),
+            models.CheckConstraint(condition=_in("purpose", BankPurpose), name="company_bank_purpose_chk"),
+            models.CheckConstraint(
+                condition=(Q(account_no_enc__isnull=True) & Q(account_no_masked=""))
+                | (Q(account_no_enc__isnull=False) & ~Q(account_no_masked="")),
+                name="company_bank_account_chk",
+            ),
+            models.CheckConstraint(
+                condition=(Q(iban_enc__isnull=True) & Q(iban_masked=""))
+                | (Q(iban_enc__isnull=False) & ~Q(iban_masked="")),
+                name="company_bank_iban_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(verified_by__isnull=True, verified_at__isnull=True)
+                | Q(verified_by__isnull=False, verified_at__isnull=False),
+                name="company_bank_verified_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(verified_by__isnull=True) | ~Q(verified_by=F("details_changed_by")),
+                name="company_bank_second_person_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(verified_by__isnull=True) | ~Q(account_no_masked="", iban_masked=""),
+                name="company_bank_verified_number_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(is_default_collection=False)
+                | (Q(is_active=True) & ~Q(purpose=BankPurpose.PAYMENT.value)),
+                name="company_bank_default_chk",
+            ),
+            models.UniqueConstraint(
+                fields=["company", "currency"],
+                condition=Q(is_default_collection=True),
+                name="company_bank_default_uq",
+                nulls_distinct=False,
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.swift_code} {self.account_no_masked or self.iban_masked or 'without number'}"

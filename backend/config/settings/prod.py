@@ -36,3 +36,9 @@ if FORTUNEX["AI_PROVIDER"] == "gemini" and not FORTUNEX["AI_GEMINI_API_KEY"]:
     from django.core.exceptions import ImproperlyConfigured
 
     raise ImproperlyConfigured("AI_PROVIDER 'gemini' needs AI_GEMINI_API_KEY")
+
+# Encrypted columns (bank account numbers) need a key from Key Vault.
+if not FORTUNEX["FIELD_ENCRYPTION_KEYS"]:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured("FIELD_ENCRYPTION_KEYS is required in production")

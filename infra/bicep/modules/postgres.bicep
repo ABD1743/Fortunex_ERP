@@ -47,11 +47,11 @@ resource requireTls 'Microsoft.DBforPostgreSQL/flexibleServers/configurations@20
   properties: { value: 'on', source: 'user-override' }
 }
 
-// Extensions the migrations create (Azure allows only listed ones). pg_trgm: party duplicate check.
+// Extensions the migrations create (Azure allows only listed ones). pg_trgm: party duplicate check; btree_gist: no overlapping roles and scopes.
 resource allowedExtensions 'Microsoft.DBforPostgreSQL/flexibleServers/configurations@2024-08-01' = {
   parent: server
   name: 'azure.extensions'
-  properties: { value: 'PG_TRGM', source: 'user-override' }
+  properties: { value: 'PG_TRGM,BTREE_GIST', source: 'user-override' }
   dependsOn: [requireTls]
 }
 

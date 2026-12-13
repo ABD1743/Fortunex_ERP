@@ -43,6 +43,8 @@ python -m venv .venv
 copy .env.example .env   # then edit the values
 .venv\Scripts\python manage.py migrate
 .venv\Scripts\python manage.py bootstrap_group
+.venv\Scripts\python manage.py sync_permissions
+.venv\Scripts\python manage.py seed_access
 .venv\Scripts\python manage.py seed_approval_policies
 .venv\Scripts\python manage.py provision_user --email you@fortunex.example --name "Your Name" --companies FX,HL,RG,IG,DTL --default FX
 .venv\Scripts\python manage.py runserver
@@ -70,6 +72,9 @@ To run everything together with demo people and no Microsoft sign-in, use the [l
 | `migrate` | every deployment (pre-deploy job) |
 | `bootstrap_group` | every deployment; idempotent seed of Fortunex entities |
 | `provision_user` | grant a person access to companies |
+| `sync_permissions`, `seed_access` | every deployment, after `bootstrap_group`; the permission catalogue, 18 standard roles, separation-of-duties rules and 7 business teams. Changes made by an administrator stay |
+| `grant_role`, `revoke_role` | appoint the first administrator and the first Management user: `--email … --role SYSTEM_ADMIN --reason …`; later only with `--break-glass` (everyone concerned is told) |
+| `import_company_banks` | enter the companies' bank accounts from Excel ([guide](../docs/modules/company-banks.md)) |
 | `seed_approval_policies` | every deployment; creates missing SOP approval policies (`--reset` restores SOP values) |
 | `seed_document_types` | every deployment; creates missing standard document types (`--reset` restores standard names) |
 | `process_documents` | every minute; works the document queue (scan, unpack, read/OCR, classify) for up to 55 s. Locally: `process_documents --duration 0` after an upload |

@@ -23,11 +23,11 @@ from fortunex.platform.approvals.api.serializers import (
 )
 from fortunex.platform.approvals.domain.rules import Decision, RequestStatus
 from fortunex.platform.approvals.models import ApprovalPolicy, ApprovalRequest, ApprovalStep
+from fortunex.platform.approvals.permissions import MANAGE_POLICIES
 from fortunex.shared_kernel.api.permissions import requires_permission
 from fortunex.shared_kernel.application.context import RequestContext, current_context
 from fortunex.shared_kernel.domain.errors import AuthenticationRequired, ValidationFailed
 
-MANAGE_POLICIES = "approvals.manage_policies"
 BOXES = ("submitted", "handled", "all")
 
 

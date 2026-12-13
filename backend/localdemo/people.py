@@ -57,8 +57,31 @@ PEOPLE = (
         "Demo Management",
         "Management",
         ("FX", "HL", "RG", "IG", "DTL"),
-        frozenset({"approvals.view_all", "ai.manage_automation", "rules.manage_settings"}),
+        frozenset(
+            {
+                "approvals.view_all",
+                "ai.manage_automation",
+                "rules.manage_settings",
+                "masters.verify_company_banks",
+                "masters.view_bank_numbers",
+            }
+        ),
         frozenset({"MANAGEMENT"}),
+    ),
+    Person(
+        "accounts.head",
+        "Demo Accounts Head",
+        "Accounts Head",
+        ("FX", "HL", "RG", "IG", "DTL"),
+        frozenset(
+            {
+                "masters.manage_currencies",
+                "masters.manage_company_banks",
+                "masters.verify_company_banks",
+                "masters.view_bank_numbers",
+            }
+        ),
+        frozenset({"ACCOUNTS_HEAD"}),
     ),
     Person("it.admin", "Demo IT Administrator", "IT", ("FX", "HL", "RG", "IG", "DTL"), frozenset({ALL})),
     Person(

@@ -130,7 +130,7 @@ Tenant (Group: Fortunex Group)
 |---|---|
 | Identity | Microsoft Entra ID SSO (OIDC, MSAL on web/mobile), MFA + conditional access; service principals for integrations; local accounts only for partner portal users (phase 2) |
 | Tokens | Short-lived access JWT (15 min) validated against Entra JWKS; refresh via MSAL; mobile uses PKCE |
-| Authorisation | **RBAC** (roles → permissions `mer.order.approve`) **+ data scopes** (company, branch, buyer, department, own-records). Field-level masking for salary, factory price, internal expenses (freight/duty/finance reserves) and contract margin |
+| Authorisation | **RBAC** (roles → permissions such as `masters.edit_parties`; approvers come from approval policies) **+ data scopes** (company, branch, buyer, department, own-records). Field-level masking for salary, factory price, internal expenses (freight/duty/finance reserves) and contract margin |
 | Segregation of duties | Maker–checker on approvals (cannot approve own PO, cannot pay own voucher); configurable approval matrices by amount/buyer |
 | Data | TLS everywhere; Azure-managed encryption at rest; Key Vault for secrets/keys; column encryption for bank accounts and national IDs |
 | Network | Private endpoints for PostgreSQL, Redis, Blob, Key Vault; API containers in VNet; WAF (OWASP rules) at Front Door |

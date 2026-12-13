@@ -30,6 +30,9 @@ FORTUNEX = {
     "APPROVER_DIRECTORY": "localdemo.access.DemoApproverDirectory",
     "DOCUMENT_STORAGE": "local",
     "DOCUMENT_LOCAL_ROOT": str(demo.DIR / "documents"),
+    "FIELD_ENCRYPTION_KEYS": (
+        [demo.FIELD_KEY_FILE.read_text(encoding="utf-8").strip()] if demo.FIELD_KEY_FILE.is_file() else []
+    ),
     "EMAIL_SENDER": "",  # a demo sends no e-mail
     "DOCUMENT_MAILBOXES": "",  # and reads no mailbox
     "WEB_BASE_URL": f"http://localhost:{demo.WEB_PORT}",

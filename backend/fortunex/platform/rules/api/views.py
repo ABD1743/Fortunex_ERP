@@ -13,12 +13,12 @@ from rest_framework.views import APIView
 from fortunex.platform.rules import engine, services
 from fortunex.platform.rules.api import serializers as s
 from fortunex.platform.rules.models import RuleSetting
+from fortunex.platform.rules.permissions import MANAGE_SETTINGS
 from fortunex.shared_kernel.api.permissions import requires_permission
 from fortunex.shared_kernel.application.context import current_context
 from fortunex.shared_kernel.domain.errors import AuthenticationRequired, NotFound, ValidationFailed
 
 TAGS = ["rules"]
-MANAGE_SETTINGS = "rules.manage_settings"
 
 
 def _company() -> UUID:

@@ -11,13 +11,16 @@
 1. Create the Entra app registrations: **Fortunex ERP API** (expose scope `access_as_user`) and
    **Fortunex ERP Web** (SPA, redirect URI = web URL, API permission to that scope).
 2. Set `FX_ENTRA_TENANT_ID`, `FX_ENTRA_API_AUDIENCES`, `FX_PG_ADMIN_PASSWORD`, `FX_DB_APP_PASSWORD`
-   (≥ 24 chars) and `FX_DJANGO_SECRET_KEY` as environment secrets of the deploying pipeline.
+   (≥ 24 chars), `FX_DJANGO_SECRET_KEY` and `FX_FIELD_ENCRYPTION_KEYS` (see `backend/.env.example`; keep a
+   copy in a safe place, stored bank account numbers cannot be read without it) as environment secrets
+   of the deploying pipeline.
 3. The registry is created by the same template, so the very first run uses a placeholder image:
    `-p apiImage=mcr.microsoft.com/k8se/quickstart:latest`. Then build/push `backend/Dockerfile`
    to the registry and deploy again with the real tag.
 4. Start the migrate job (`az containerapp job start -n <migrateJobName> -g <rg>`) before every
-   new API revision. The migrations create the `pg_trgm` extension (party duplicate check);
-   the template allow-lists it on the server (`azure.extensions`).
+   new API revision. The migrations create the extensions `pg_trgm` and `btree_gist`;
+   the template allow-lists them on the server (`azure.extensions`). On the first deployment, appoint the
+   first administrator and the first Management user with `grant_role` (`backend/README.md`).
 5. Notification e-mail (optional; notifications stay in-app without it). An Exchange and Entra
    administrator:
    - creates a shared mailbox for ERP notifications (no licence needed);

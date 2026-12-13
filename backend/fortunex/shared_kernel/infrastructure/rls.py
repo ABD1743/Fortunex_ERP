@@ -59,10 +59,28 @@ def group_rls(schema: str, table: str, column: str = "group_id") -> str:
     """
 
 
+def group_rls_no_delete(schema: str, table: str, column: str = "group_id") -> str:
+    """Like :func:`group_rls`, but rows can never be deleted: RLS has no DELETE policy, so a DELETE
+    by the API role finds no rows. For history that is ended, not removed (roles, scopes …)."""
+    t = _q(schema, table)
+    if not _IDENT.match(column):
+        raise ValueError(f"Unsafe SQL identifier: {column!r}")
+    mine = f"{column} = core.fx_group_id()"
+    return f"""
+        ALTER TABLE {t} ENABLE ROW LEVEL SECURITY;
+        CREATE POLICY group_read ON {t} FOR SELECT USING ({mine});
+        CREATE POLICY group_insert ON {t} FOR INSERT WITH CHECK ({mine});
+        CREATE POLICY group_update ON {t} FOR UPDATE USING ({mine}) WITH CHECK ({mine});
+    """
+
+
 def drop_rls(schema: str, table: str) -> str:
     t = _q(schema, table)
     return f"""
         DROP POLICY IF EXISTS company_isolation ON {t};
         DROP POLICY IF EXISTS group_isolation ON {t};
+        DROP POLICY IF EXISTS group_read ON {t};
+        DROP POLICY IF EXISTS group_insert ON {t};
+        DROP POLICY IF EXISTS group_update ON {t};
         ALTER TABLE {t} DISABLE ROW LEVEL SECURITY;
     """

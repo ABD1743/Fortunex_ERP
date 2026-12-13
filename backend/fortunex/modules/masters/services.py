@@ -39,6 +39,8 @@ from fortunex.modules.masters.domain.rules import (
     RateType,
 )
 from fortunex.modules.masters.models import (
+    BusinessTeamCustomer,
+    CompanyBankAccount,
     Country,
     Currency,
     ExchangeRate,
@@ -720,7 +722,24 @@ def merge_party(party_id: UUID, row_version: int, into_id: UUID, reason: str) ->
     party.merged_into = target
     party.status_reason = text
     party.save()
+    _move_team_customers(party, target)
+    for account in CompanyBankAccount.objects.filter(bank=party):
+        account.bank = target
+        account.save()
     return get_party(party.pk)
+
+
+def _move_team_customers(party: Party, target: Party) -> None:
+    """The teams that served the duplicate now serve the party it was merged into."""
+    served = set(
+        BusinessTeamCustomer.objects.filter(party=target).values_list("business_team_id", "company_id")
+    )
+    for row in BusinessTeamCustomer.objects.filter(party=party):
+        if (row.business_team_id, row.company_id) in served:
+            row.delete()
+        else:
+            row.party = target
+            row.save()
 
 
 # --- profiles, addresses, contacts, certificates ---------------------------------------------------

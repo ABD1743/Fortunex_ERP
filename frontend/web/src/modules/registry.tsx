@@ -49,7 +49,7 @@ export const navItems: NavItem[] = [
   },
   {
     path: "/administration/companies",
-    label: "Companies",
+    label: "Companies and banks",
     icon: <ApartmentOutlined fontSize="small" />,
     group: "Administration",
   },

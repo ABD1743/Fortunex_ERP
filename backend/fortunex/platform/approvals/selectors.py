@@ -13,10 +13,9 @@ from fortunex.platform.approvals.models import (
     ApprovalStep,
     ApprovalStepApprover,
 )
+from fortunex.platform.approvals.permissions import VIEW_ALL
 from fortunex.shared_kernel.application.authorization import has_permission
 from fortunex.shared_kernel.application.context import RequestContext
-
-VIEW_ALL_PERMISSION = "approvals.view_all"
 
 
 def inbox(user_id: UUID) -> QuerySet[ApprovalStep]:
@@ -42,7 +41,7 @@ def visible_requests(ctx: RequestContext) -> QuerySet[ApprovalRequest]:
     base = ApprovalRequest.objects.all()
     if ctx.user_id is None:
         return base.none()
-    if has_permission(ctx, VIEW_ALL_PERMISSION):
+    if has_permission(ctx, VIEW_ALL):
         return base
     involved = ApprovalStepApprover.objects.filter(user_id=ctx.user_id).values("step__request_id")
     return base.filter(Q(requested_by_id=ctx.user_id) | Q(pk__in=involved))

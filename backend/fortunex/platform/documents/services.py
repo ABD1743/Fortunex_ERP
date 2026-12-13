@@ -32,6 +32,7 @@ from fortunex.platform.documents.models import (
     DocumentVersion,
     IntakeBatch,
 )
+from fortunex.platform.documents.permissions import MANAGE
 from fortunex.platform.documents.pipeline import load_text, retry_version
 from fortunex.shared_kernel.application import authorization
 from fortunex.shared_kernel.application.context import RequestContext, current_context
@@ -45,7 +46,6 @@ from fortunex.shared_kernel.domain.errors import (
     ValidationFailed,
 )
 
-MANAGE = "documents.manage"
 LINK_SALT = "fortunex.documents.download"
 LINK_TTL = timedelta(minutes=5)
 MAX_TEXT_PREVIEW = 200_000

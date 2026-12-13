@@ -16,11 +16,10 @@ from fortunex.platform.tenancy.api.serializers import (
     LocationSerializer,
 )
 from fortunex.platform.tenancy.models import BusinessHoliday, Company, Location
+from fortunex.platform.tenancy.permissions import MANAGE_CALENDAR
 from fortunex.shared_kernel.api.permissions import requires_permission
 from fortunex.shared_kernel.application.context import current_context
 from fortunex.shared_kernel.domain.errors import AuthenticationRequired, ValidationFailed
-
-MANAGE_CALENDAR = "tenancy.manage_calendar"
 
 
 def _company_ids() -> tuple:

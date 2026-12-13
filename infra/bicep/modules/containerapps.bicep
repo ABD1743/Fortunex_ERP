@@ -58,12 +58,13 @@ var apiHost = '${apiName}.${environment.properties.defaultDomain}'
 
 // Key Vault references resolved by the managed identity at revision start.
 var aiSecretNames = aiProvider == 'gemini' ? ['ai-gemini-api-key'] : []
-var apiSecrets = map(concat(['django-secret-key', 'db-app-password'], aiSecretNames), n => { name: n, keyVaultUrl: '${keyVaultUri}secrets/${n}', identity: identityId })
-var jobSecrets = map(concat(['django-secret-key', 'db-admin-password', 'db-app-password'], aiSecretNames), n => { name: n, keyVaultUrl: '${keyVaultUri}secrets/${n}', identity: identityId })
+var apiSecrets = map(concat(['django-secret-key', 'field-encryption-keys', 'db-app-password'], aiSecretNames), n => { name: n, keyVaultUrl: '${keyVaultUri}secrets/${n}', identity: identityId })
+var jobSecrets = map(concat(['django-secret-key', 'field-encryption-keys', 'db-admin-password', 'db-app-password'], aiSecretNames), n => { name: n, keyVaultUrl: '${keyVaultUri}secrets/${n}', identity: identityId })
 
 var commonEnv = concat([
   { name: 'DJANGO_SETTINGS_MODULE', value: 'config.settings.prod' }
   { name: 'DJANGO_SECRET_KEY', secretRef: 'django-secret-key' }
+  { name: 'FIELD_ENCRYPTION_KEYS', secretRef: 'field-encryption-keys' }
   { name: 'DJANGO_ALLOWED_HOSTS', value: apiHost }
   { name: 'DB_HOST', value: dbHost }
   { name: 'DB_NAME', value: dbName }
@@ -166,7 +167,7 @@ resource migrateJob 'Microsoft.App/jobs@2024-03-01' = {
           resources: { cpu: json('0.5'), memory: '1Gi' }
           command: ['/bin/sh', '-c']
           args: [
-            'python manage.py bootstrap_db_roles && python manage.py migrate --noinput && python manage.py bootstrap_db_roles && python manage.py ensure_audit_partitions && python manage.py bootstrap_group && python manage.py seed_approval_policies && python manage.py seed_document_types && python manage.py seed_ai_prompts'
+            'python manage.py bootstrap_db_roles && python manage.py migrate --noinput && python manage.py bootstrap_db_roles && python manage.py ensure_audit_partitions && python manage.py bootstrap_group && python manage.py sync_permissions && python manage.py seed_access && python manage.py seed_approval_policies && python manage.py seed_document_types && python manage.py seed_ai_prompts'
           ]
           env: concat(ownerEnv, [{ name: 'DB_APP_PASSWORD', secretRef: 'db-app-password' }])
         }

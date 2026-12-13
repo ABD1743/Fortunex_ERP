@@ -17,14 +17,11 @@ from fortunex.modules.masters import services
 from fortunex.modules.masters.api import serializers as s
 from fortunex.modules.masters.domain.rules import PartyRole, PartyStatus, RateType
 from fortunex.modules.masters.models import Currency, ExchangeRate, Party, Season
+from fortunex.modules.masters.permissions import EDIT_PARTIES, EDIT_SEASONS, MANAGE_CURRENCIES, MERGE_PARTIES
 from fortunex.shared_kernel.api.permissions import requires_permission
 from fortunex.shared_kernel.domain.errors import ValidationFailed
 
 TAGS = ["masters"]
-EDIT_PARTIES = "masters.edit_parties"
-MERGE_PARTIES = "masters.merge_parties"
-EDIT_SEASONS = "masters.edit_seasons"
-MANAGE_CURRENCIES = "masters.manage_currencies"
 
 
 def _choice(request: Request, name: str, allowed: set[str]) -> str:

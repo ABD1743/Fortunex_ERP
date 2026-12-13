@@ -25,10 +25,10 @@ from fortunex.platform.notifications.api.serializers import (
 )
 from fortunex.platform.notifications.domain.rules import Category, Channel, DeliveryStatus
 from fortunex.platform.notifications.models import Notification, NotificationDelivery
+from fortunex.platform.notifications.permissions import VIEW_DELIVERIES
 from fortunex.shared_kernel.api.permissions import requires_permission
 from fortunex.shared_kernel.domain.errors import ValidationFailed
 
-VIEW_DELIVERIES = "notifications.view_deliveries"
 TAGS = ["notifications"]
 
 

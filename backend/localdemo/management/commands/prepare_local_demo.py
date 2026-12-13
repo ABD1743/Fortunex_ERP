@@ -14,6 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import psycopg
+from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
@@ -58,8 +59,12 @@ class Command(BaseCommand):
         self._database(reset)
         call_command("migrate", interactive=False, verbosity=0)
         self._api_role()
+        if not config.FIELD_KEY_FILE.is_file():
+            config.FIELD_KEY_FILE.write_text(Fernet.generate_key().decode(), encoding="utf-8")
         with transaction.atomic():
             call_command("bootstrap_group", verbosity=0, stdout=self._quiet())
+            call_command("sync_permissions", stdout=self._quiet())
+            call_command("seed_access", stdout=self._quiet())
             call_command("seed_approval_policies", stdout=self._quiet())
             call_command("seed_document_types", stdout=self._quiet())
             call_command("seed_ai_prompts", stdout=self._quiet())

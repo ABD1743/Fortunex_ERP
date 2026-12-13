@@ -19,15 +19,13 @@ from fortunex.platform.ai import gateway, policies, review, worker
 from fortunex.platform.ai.api import serializers as s
 from fortunex.platform.ai.domain.rules import DEFAULT_AMBER, DEFAULT_GREEN, AutonomyLevel, Band, RunStatus
 from fortunex.platform.ai.models import AutomationPolicy, Draft, ExtractionRun
+from fortunex.platform.ai.permissions import MANAGE_AUTOMATION, REVIEW_DRAFTS, RUN_EXTRACTION
 from fortunex.platform.ai.targets import target_for
 from fortunex.shared_kernel.api.permissions import requires_permission
 from fortunex.shared_kernel.application.context import current_context
 from fortunex.shared_kernel.domain.errors import AuthenticationRequired, ValidationFailed
 
 TAGS = ["ai"]
-REVIEW_DRAFTS = "ai.review_drafts"
-RUN_EXTRACTION = "ai.run_extraction"
-MANAGE_AUTOMATION = "ai.manage_automation"
 
 
 def _valid(serializer_class: type[Any], request: Request) -> dict[str, Any]:

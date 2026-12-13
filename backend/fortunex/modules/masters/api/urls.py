@@ -1,6 +1,6 @@
 from django.urls import path
 
-from fortunex.modules.masters.api import views
+from fortunex.modules.masters.api import company_banks, views
 
 urlpatterns = [
     path("countries", views.CountryListView.as_view(), name="masters-countries"),
@@ -39,6 +39,22 @@ urlpatterns = [
         "parties/<uuid:pk>/certifications/<uuid:item>",
         views.CertificationDetailView.as_view(),
         name="masters-certification",
+    ),
+    path("company-banks", company_banks.CompanyBankAccountListView.as_view(), name="masters-company-banks"),
+    path(
+        "company-banks/<uuid:pk>",
+        company_banks.CompanyBankAccountDetailView.as_view(),
+        name="masters-company-bank",
+    ),
+    path(
+        "company-banks/<uuid:pk>/verify",
+        company_banks.CompanyBankAccountVerifyView.as_view(),
+        name="masters-company-bank-verify",
+    ),
+    path(
+        "company-banks/<uuid:pk>/numbers",
+        company_banks.CompanyBankAccountNumbersView.as_view(),
+        name="masters-company-bank-numbers",
     ),
     path("seasons", views.SeasonListView.as_view(), name="masters-seasons"),
     path("seasons/<uuid:pk>", views.SeasonDetailView.as_view(), name="masters-season"),

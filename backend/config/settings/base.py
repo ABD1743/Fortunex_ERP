@@ -21,7 +21,7 @@ ALLOWED_HOSTS: list[str] = env.list("DJANGO_ALLOWED_HOSTS", default=[])
 
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
-    "django.contrib.auth",  # needed by AbstractBaseUser; Fortunex RBAC lives in identity
+    "django.contrib.auth",  # needed by AbstractBaseUser; Fortunex RBAC lives in access
     "django.contrib.postgres",  # trigram lookups (party duplicate check)
     "rest_framework",
     "drf_spectacular",
@@ -36,6 +36,7 @@ INSTALLED_APPS = [
     "fortunex.platform.documents",
     "fortunex.platform.rules",
     "fortunex.platform.ai",
+    "fortunex.platform.access",
     # Business modules
     "fortunex.modules.masters",
 ]
@@ -186,6 +187,9 @@ LOGGING: dict[str, Any] = {
 
 # --- Fortunex platform ----------------------------------------------------------------------------
 FORTUNEX: dict[str, Any] = {
+    # Fernet keys for encrypted columns such as bank account numbers: newest first, comma separated.
+    # Empty: such values can be neither stored nor shown.
+    "FIELD_ENCRYPTION_KEYS": env.list("FIELD_ENCRYPTION_KEYS", []),
     # How many future monthly partitions of audit.audit_log must always exist.
     "AUDIT_PARTITIONS_AHEAD": env.int("AUDIT_PARTITIONS_AHEAD", 3),
     # Header the web/mobile clients send to choose the active selling entity.

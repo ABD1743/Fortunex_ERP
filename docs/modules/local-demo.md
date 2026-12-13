@@ -17,7 +17,7 @@ Open http://localhost:5173 and choose a person. Stop with Ctrl+C. `-Reset` first
 | Part | In the demo | In production |
 |---|---|---|
 | Sign-in | Choose a demo person. `backend/localdemo` signs a token with a key made on this PC; the API checks it with its normal validator | Microsoft Entra ID |
-| Permissions and approval roles | Fixed per demo person (`localdemo/people.py`) | Role & Data Scope module (not built yet) |
+| Permissions and approval roles | Fixed per demo person (`localdemo/people.py`) | Role & Data Scope module (its step 5) |
 | Database | `fortunex_demo`, separate from the development database. The API signs in as `fx_demo_app`, which cannot bypass row-level security | `fx_app`, with the same limits |
 | Documents | A local folder, no malware scan, no OCR | Azure Blob, Defender, Document Intelligence |
 | Workers | Run all the time, started again when they stop | Container Apps jobs, every minute |
@@ -28,7 +28,8 @@ Open http://localhost:5173 and choose a person. Stop with Ctrl+C. `-Reset` first
 | Demo Merchandiser | upload, review and correct drafts, create buyers |
 | Demo Business Head | the same, and approve orders (`BUSINESS_HEAD`, `MERCH_MANAGER`) |
 | Demo Commercial Head | manage documents, approve new buyers (`COMMERCIAL_HEAD`) |
-| Demo Management | see all approvals, AI settings and business rules, all five companies |
+| Demo Management | see all approvals, AI settings and business rules, verify bank accounts, all five companies |
+| Demo Accounts Head | currencies and bank accounts, all five companies |
 | Demo IT Administrator | everything |
 | Demo Dubai Merchandiser | the Dubai company only, to show that companies are separate |
 
