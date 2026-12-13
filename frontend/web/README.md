@@ -10,6 +10,8 @@ copy .env.example .env.local   # Entra SPA client id, tenant id, API scope
 npm run dev                    # http://localhost:5173, /api proxied to Django on :8000
 ```
 
+`npm run dev:localdemo` signs in with the [local demo's](../../docs/modules/local-demo.md) people instead of Microsoft (development server only).
+
 Checks: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`.
 
 Structure: `src/app` (bootstrap, MSAL, config), `src/layout` (app bar, navigation, company

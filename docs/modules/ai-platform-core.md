@@ -39,7 +39,7 @@ The remaining Hub readers (SPARC, Aeropostale, Lucky, Arvind, Wrogn, U.S. Polo, 
 |---|---|
 | **Triggers** | `DocumentVersionProcessed` from intake (upload, ZIP member, e-mail attachment, shared mailbox). A run is queued when the document's type has an extractor and the company's policy for that type is not `L0`. A person can also run extraction again for a version (`ai.run_extraction`) |
 | **Fields AI fills** | The draft payload only (for `BUYER_PO` / `SALES_ORDER_EXCEL`: buyer, PO number and date, ship and delivery dates, currency, terms, season, brand, destination, lines with style, colour, size quantities and prices). For a document with no type, the AI classifier proposes one; it is applied to `core.document` with the `[AI]` columns only at or above the green threshold |
-| **Rules** | Validation engine: the payload against the type's JSON Schema. Business rules engine: arithmetic (size quantities = line quantity, amount = quantity × price, total = Σ lines), date order, master data (buyer is an active party, currency is active), duplicate PO per buyer, plus every check the fixed reader reported |
+| **Rules** | Validation engine: the payload against the type's JSON Schema. Business rules engine: arithmetic (size quantities = line quantity, amount = quantity × price, total = Σ lines), date order, master data (buyer is an active party, currency is active), duplicate orders (§4.3), required values the document does not show (§4.3), plus every check the fixed reader reported |
 | **Human control** | Every draft is reviewed by a person (`ai.review_drafts`), who corrects fields, then submits it for approval. Approval is the SOP approval engine with the draft target's document type. Only the approval decision saves into the ERP. Rejections need a reason. The company's AI kill switch and per-type `L0` stop all automation at once |
 
 ## 3. Data model (schema `ai`, plus `core.rule_setting`)
@@ -106,6 +106,14 @@ register_draft_target(SaleOrderTarget())              # in the module's AppConfi
 
 The target's `save` must set the `[AI]` columns of the record it creates (`ai_generated`, `ai_confidence`, `ai_reviewed_by` = the reviewer, `ai_reviewed_at`, `ai_draft_id`). A draft whose type has no target can be reviewed, corrected and rejected, but not submitted (`no_save_target`). The Sale Order target arrives with the Merchandising module; until then buyer-PO drafts collect reviewed corrections, which become the evaluation set (decision A5).
 
+### 4.3 Duplicates and values that are not in the document
+
+* **Order key** (`domain/dedupe.py`, stored in `ai.draft.dedupe_key`): buyer (its master-data party when matched, else its name) and PO number, both normalised. An order that was already sent for approval or saved blocks a second one (`ORD-ALREADY-ORDERED`, locked). Another open draft of the same order gives a warning (`ORD-DUPLICATE-PO`). A partial unique index makes two submissions at the same moment impossible (`order_already_sent`).
+* **A proforma and its PO** carry different numbers for one order. The same base number with the same pieces and amount gives the warning `ORD-SAME-ORDER`.
+* **`ORD-NOT-IN-DOCUMENT`** (locked): a required value that the verifier does not find in the document blocks the draft until a person corrects it, or looks at the document and confirms it (`op: confirm`, audited). A price a model made up cannot pass. A small number (quantity 2) is easily found somewhere in a document, so this check is weak for those; the total rules cover them.
+* **Check again** (`POST drafts/{id}/recheck`) judges a draft again without reading the document again, e.g. after its buyer was created. Submitting always does it first.
+* A run whose worker died is given back by its lease; after the last attempt it becomes `FAILED` (`worker_stopped`) and a person can run it again.
+
 ## 5. API (`/api/v1/ai/`)
 
 | Method and path | Permission | Purpose |
@@ -115,8 +123,9 @@ The target's `save` must set the `[AI]` columns of the record it creates (`ai_ge
 | `POST versions/{id}/extract` | `ai.run_extraction` | Queue a new run for a document version |
 | `GET drafts?status=&doc_type=&band=&q=` | signed in | Drafts (Document Inbox) |
 | `GET drafts/{id}` | signed in | Draft with fields, locators, validation issues, rule results, source document |
-| `PATCH drafts/{id}` | `ai.review_drafts` | Corrections: `{row_version, changes: [{op: replace\|add_line\|remove_line, path, value}]}` |
-| `POST drafts/{id}/submit` | `ai.review_drafts` | Send for approval (`no_save_target`, `rule_blocked`, `draft_not_reviewable`) |
+| `PATCH drafts/{id}` | `ai.review_drafts` | Corrections: `{row_version, changes: [{op: replace\|confirm\|add_line\|remove_line, path, value}]}` |
+| `POST drafts/{id}/recheck` | `ai.review_drafts` | Judge the draft again with today's master data and rules (§4.3) |
+| `POST drafts/{id}/submit` | `ai.review_drafts` | Send for approval (`no_save_target`, `rule_blocked`, `order_already_sent`, `draft_not_reviewable`) |
 | `POST drafts/{id}/reject` | `ai.review_drafts` | Reject with a reason |
 | `GET/PUT settings` | `ai.manage_automation` (PUT) | Kill switch and monthly budget |
 | `GET policies`, `PUT policies/{doc_type}` | `ai.manage_automation` (PUT) | Level and thresholds per document type |
@@ -124,7 +133,7 @@ The target's `save` must set the `[AI]` columns of the record it creates (`ai_ge
 
 Web app: **Document Inbox** (`/ai/inbox`: to review, waiting for approval, saved or rejected, reading log), **draft review** (`/ai/drafts/{id}`: fields and lines beside the document text) and **AI automation** (`/ai/settings`).
 
-New problem codes: `ai_unavailable`, `ai_budget_exhausted`, `draft_not_reviewable`, `rule_blocked`, `no_save_target`.
+New problem codes: `ai_unavailable`, `ai_budget_exhausted`, `draft_not_reviewable`, `rule_blocked`, `order_already_sent`, `no_save_target`.
 
 ## 6. Operations
 
@@ -149,6 +158,8 @@ Settings: `AI_PROVIDER` (`none` / `gemini`), `AI_GEMINI_API_KEY`, `AI_GEMINI_MOD
 - `tests/unit/test_docintel_cencosud.py`, `test_docintel_falabella.py`: made-up Cencosud workbooks and Falabella page texts, with the cases that must be errors.
 - `tests/unit/test_ai_rules_and_confidence.py`: rules engine, order rules, confidence, draft states.
 - `tests/integration/test_ai_platform.py`: event → run → drafts, corrections, rule blocking, approval → ERP save through a test target, return, reject, supersede, kill switch, budget, retry, RLS, API. The model is a fake provider.
+- `tests/integration/test_ai_workflow_guarantees.py`: duplicates, invented and missing prices, maker and approver, failed saves, retries, dead workers, audit trail, company isolation, RLS on every business table.
+- `tests/integration/test_hub_samples_end_to_end.py`: all Hub samples from upload to a stand-in save (needs `DOCINTEL_SAMPLES`).
 - `tests/unit/test_docintel_samples.py`: the Hub's real buyer orders against the Hub's own results. Set `DOCINTEL_SAMPLES` to the Hub's `tests/samples` folder; the files stay out of this repository. Last run: all 7 buyer orders match (two Catalyst PDFs, two Falabella PIs, one Falabella PO, the Falabella order sheet and the Sales Order template). **The Hub folder has no Wal-Mart `.rtf` and no Cencosud workbook, so those two readers pass the Hub's made-up cases but are not yet checked on a real file.**
 - Web: `frontend/web/src/modules/ai/*.test.ts(x)`.
 

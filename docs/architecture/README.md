@@ -20,6 +20,8 @@
 | M2 | [../modules/notification-framework.md](../modules/notification-framework.md) | Notification Framework guide: AI analysis, notification types, in-app inbox, e-mail through Microsoft Graph, how modules notify people |
 | M3 | [../modules/document-intake.md](../modules/document-intake.md) | Attachment & Document Intake guide: AI analysis per document type (detection, extraction, validation, ERP mapping, review), upload and mailbox intake, processing queue, malware scan, OCR, classification, security design |
 | M4 | [../modules/ai-platform-core.md](../modules/ai-platform-core.md) | AI Platform Core guide: the Hub's engine, classification, extraction, validation, rules, drafts and confidence, human review, how a module saves approved drafts |
+| Demo | [../modules/local-demo.md](../modules/local-demo.md) | Local demo on one PC without Azure or Docker: start, demo people, demonstration script, why it cannot reach production |
+| Audit | [../AI_PLATFORM_INTEGRATION_REPORT.md](../AI_PLATFORM_INTEGRATION_REPORT.md) | AI Platform integration audit, 13 December 2026 |
 | P2.2 | [../modules/master-data.md](../modules/master-data.md) | Master Data guide: AI analysis, buyers / brands / suppliers / factories as roles of one party, approval and duplicate check, profiles, seasons, currencies and rates, how other modules use `masters.public` |
 | ADR | [../adr/0001-replace-mozart.md](../adr/0001-replace-mozart.md) | **Fortunex ERP replaces BlueKaktus Mozart**: team-by-team cut-over, Mozart decommissioned in month 6 |
 | ADR | [../adr/0002-ai-native-platform.md](../adr/0002-ai-native-platform.md) | **AI is a native platform layer** (accepted): AI drafts, people review and approve; the ERP Automation Hub's readers become a shared `fortunex-docintel` package |

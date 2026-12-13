@@ -50,11 +50,13 @@ copy .env.example .env   # then edit the values
 
 API docs: http://localhost:8000/api/docs/ (development settings only allow anonymous access to the schema).
 
+To run everything together with demo people and no Microsoft sign-in, use the [local demo](../docs/modules/local-demo.md).
+
 ## Quality gates (same as CI)
 
 ```powershell
 .venv\Scripts\ruff check . ; .venv\Scripts\ruff format --check .
-.venv\Scripts\mypy fortunex config
+.venv\Scripts\mypy fortunex config localdemo
 .venv\Scripts\lint-imports
 .venv\Scripts\python -m pytest            # unit + integration (needs PostgreSQL)
 .venv\Scripts\python -m pytest tests/unit # no database needed

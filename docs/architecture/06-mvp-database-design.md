@@ -729,7 +729,8 @@ A processed document version becomes one or more **drafts**; a draft becomes a b
 Partial UNIQUE (version_id) WHERE status in (`QUEUED`,`RUNNING`): one open run per version · INDEX (status, next_attempt_at) · (company_id, created_at DESC) · (version_id, created_at DESC).
 
 ### ai.draft
-[B][C] · `run_id`, `document_id`, `version_id FK` · `record_no` · `doc_type`, `schema_name`, `engine`, `reader`, `reference`, `title` · `extracted_payload jsonb` (as read, never changed) · `payload jsonb` (current) · `reader_checks`, `validation_issues`, `rule_results`, `matches jsonb` · `blocking bool` · `classification_confidence`, `confidence numeric`, `band` CHECK in (`GREEN`,`AMBER`,`RED`) · `status` CHECK in (`READY_FOR_REVIEW`,`PENDING_APPROVAL`,`SAVED`,`REJECTED`,`SUPERSEDED`), `status_reason` · `correction_count` · `reviewed_by/at`, `submitted_by/at`, `approval_request_id`, `decided_at` · `target_subject_type`, `saved_subject_id`, `saved_ref`, `saved_path`
+[B][C] · `run_id`, `document_id`, `version_id FK` · `record_no` · `doc_type`, `schema_name`, `engine`, `reader`, `reference`, `title` · `extracted_payload jsonb` (as read, never changed) · `payload jsonb` (current) · `reader_checks`, `validation_issues`, `rule_results`, `matches jsonb` · `blocking bool` · `classification_confidence`, `confidence numeric`, `band` CHECK in (`GREEN`,`AMBER`,`RED`) · `status` CHECK in (`READY_FOR_REVIEW`,`PENDING_APPROVAL`,`SAVED`,`REJECTED`,`SUPERSEDED`), `status_reason` · `correction_count` · `reviewed_by/at`, `submitted_by/at`, `approval_request_id`, `decided_at` · `target_subject_type`, `saved_subject_id`, `saved_ref`, `saved_path` · `dedupe_key` (buyer and document number; empty when either is missing)
+Partial UNIQUE (company_id, dedupe_key) WHERE status in (`PENDING_APPROVAL`,`SAVED`) and the key is not empty: one order is sent or saved once · INDEX for the open-draft lookup by key.
 CHECK: `PENDING_APPROVAL` needs an approval request and a submitter; `SAVED` needs the saved record, its type and the decision time; `REJECTED` needs a reason.
 
 ### ai.extraction_field
@@ -743,4 +744,4 @@ CHECK: `PENDING_APPROVAL` needs an approval request and a submitter; `SAVED` nee
 
 **RLS.** Company RLS on every table except `ai.prompt` and `ai.prompt_version` (group RLS). `ai.invocation` has SELECT and INSERT policies only, so the API role cannot change or delete the call log.
 
-**Jobs.** `manage.py process_ai_runs` every minute (owner role): claims a run with `SKIP LOCKED` and a 10-minute lease, classifies and extracts outside a transaction, writes the drafts in one short transaction. Retries after 1, 5 and 25 minutes; `FAILED` after 4 attempts. **Events**: it listens to `DocumentVersionProcessed` and `DocumentTypeConfirmed`.
+**Jobs.** `manage.py process_ai_runs` every minute (owner role): claims a run with `SKIP LOCKED` and a 10-minute lease, classifies and extracts outside a transaction, writes the drafts in one short transaction. Retries after 1, 5 and 25 minutes; `FAILED` after 4 attempts, also when the worker itself stopped each time. **Events**: it listens to `DocumentVersionProcessed` and `DocumentTypeConfirmed`.
