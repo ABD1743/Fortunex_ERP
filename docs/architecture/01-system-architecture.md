@@ -181,7 +181,7 @@ AI Assistant module  ──►  AI Gateway (internal service)
 5. Email triage: classify buyer/supplier emails from Graph, link them to orders.
 6. Inspection report generation and defect trend analysis.
 7. Costing assistant: compare to historical costing for similar styles; flag SC factory price vs order costing and CBD reserve gaps.
-8. Commercial copilot: build the BL draft, ISF sheet and trucker sheet from SC, invoice and stuffing report; read the forwarder's stuffing report to auto-fill container, seal, vessel, ETD/ETA and BL number.
+8. Commercial copilot: build the BL draft, ISF sheet and trucker sheet from SC, invoice and stuffing report; read the forwarder's stuffing report to auto-fill container, seal, vessel, ETD/ETA and BL number; build packing lists and invoices from the PO's packs, the factory's workbook and the booking sheet ([design](09-shipping-documents.md)).
 9. Daily production capture: turn factory-QA Teams messages into draft daily production entries (Mozart declared this out of scope).
 
 Principle: **AI proposes, humans dispose.** Every AI-created record is a draft with `source = 'ai'` and the reviewing user is recorded.

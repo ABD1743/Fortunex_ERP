@@ -321,14 +321,19 @@ Unchanged from v0.9: `audit.audit_log` (append-only, monthly partitions, SHA-256
 | destination_country | char(2) | |
 | destination_port_id | uuid FK core.port | |
 | ship_to_address_id | uuid FK core.party_address NULL | DC / warehouse |
+| buyer_quote_id | varchar(40) | Wal-Mart Quote Id (QID); printed on the packing list and invoice |
+| buyer_department | varchar(20) | |
+| buyer_cancel_date | date | last date the buyer accepts shipment |
+| po_printed_cartons, po_printed_qty, po_printed_value | int, qty, money NULL | the PO's own totals, kept to reconcile shipping documents |
 | total_qty, total_value | | maintained |
 | status | varchar(10) | `OPEN`,`PARTIAL`,`SHIPPED`,`CANCELLED` |
 
 ### mer.order_pack
-[B][C] · `order_delivery_id` · `pack_code varchar(30)` (buyer pack id) · `pack_type` CHECK in (`SINGLE`,`SOLID`,`RATIO`,`ASSORTED`) · `number_of_packs int CHECK > 0` · `units_per_pack int` (maintained = Σ ratio) · `pack_price money NULL` · `pack_upc varchar(20)` · UNIQUE (order_delivery_id, pack_code)
+[B][C] · `order_delivery_id` · `pack_code varchar(30)` (buyer pack id) · `pack_type` CHECK in (`SINGLE`,`SOLID`,`RATIO`,`ASSORTED`) · `number_of_packs int CHECK > 0` · `units_per_pack int` (maintained = Σ ratio) · `pack_price money NULL` · `pack_upc varchar(20)` · `buyer_assortment_id varchar(30)` · `buyer_item_no varchar(30)` · `buyer_gross_price money NULL` (Wal-Mart first cost; the sale price is the net first cost) · `carton_gross_weight_kg numeric(10,4)` · `carton_length_cm`, `carton_width_cm`, `carton_height_cm numeric(8,2)` (as stated on the PO; NULL if not) · UNIQUE (order_delivery_id, pack_code)
+*Wal-Mart: `pack_code` = the PO's Pack #. Packs are kept on import because the packing list and commercial invoice are built from them ([09](09-shipping-documents.md)).*
 
 ### mer.order_pack_ratio
-[B][C] · `order_pack_id` · `style_color_id` · `size_id` · `ratio_qty int CHECK > 0` · UNIQUE (order_pack_id, style_color_id, size_id)
+[B][C] · `order_pack_id` · `style_color_id` · `size_id` · `ratio_qty int CHECK > 0` · `buyer_item_no varchar(30)` · `upc varchar(20)` · UNIQUE (order_pack_id, style_color_id, size_id)
 
 ### mer.order_line_breakdown
 [B][C]
@@ -706,3 +711,36 @@ UNIQUE (version_id, stage) — a stage is queued once, so re-running is harmless
 **RLS.** Company RLS on `document`, `document_version`, `intake_batch`, `intake_item`, `document_job`; group RLS on `document_type` and `stored_file`; `document_mailbox` has RLS enabled and **no policy** (only the owner-role job reads it). The services also filter by the user's companies, so the rule holds under any role.
 
 **Jobs.** `manage.py process_documents` every minute (owner role; keeps polling for 55 s): claims due jobs with `SKIP LOCKED` and a 15-minute lease, does the slow work (download, scan, unpack, read, OCR) **outside** a transaction, then records the result in one short transaction after re-checking the lease. Retries after 1, 5, 15, 60, 240 minutes; `FAILED` after 6 attempts (fail-safe: an unscanned file is never served). A pending Defender verdict is polled every minute for up to 30 minutes. `manage.py poll_document_mailboxes` every 5 minutes (Graph delta query, `Mail.Read` limited by an application access policy). **Events**: `DocumentVersionProcessed`, `DocumentVersionBlocked` — the notification framework (§7.17) tells the uploader when a document needs review or was refused.
+
+## 7.19 Schema `ai` — AI Platform Core — *implemented (Sprint 1)*
+
+A processed document version becomes one or more **drafts**; a draft becomes a business record only in the transaction of a person's approval decision ([guide](../modules/ai-platform-core.md)).
+
+### ai.company_setting / ai.automation_policy
+**company_setting** [B][C] · `ai_enabled bool` (kill switch) · `monthly_budget_usd numeric NULL` (CHECK ≥ 0) — UNIQUE (company_id). No row = on, default budget.
+**automation_policy** [B][C] · `doc_type varchar(40)` · `level` CHECK in (`L0`,`L2`) · `green_threshold`, `amber_threshold` (CHECK 1 ≤ amber < green ≤ 100) · `note` — UNIQUE (company_id, doc_type). The database has no value for automatic posting.
+
+### ai.prompt / ai.prompt_version
+**prompt** [B][G] · `key` (e.g. `docintel.extract.BUYER_ORDER`), UNIQUE (group_id, key).
+**prompt_version** [B][G] · `prompt_id FK` · version number · `template` · `output_schema jsonb` · SHA-256 hash (CHECK hex) · `status` CHECK in (`DRAFT`,`TESTING`,`APPROVED`,`RETIRED`) · `eval_score` · `approved_by`, `approved_at` (CHECK set when APPROVED). Partial UNIQUE (prompt_id) WHERE status = 'APPROVED'.
+
+### ai.extraction_run  (one reading of a document version; also the work queue)
+[B][C], no audit · `document_id`, `version_id FK` · `trigger` CHECK in (`INTAKE`,`USER`) · `status` CHECK in (`QUEUED`,`RUNNING`,`DONE`,`NO_READER`,`SKIPPED`,`FAILED`) · `attempts`, `next_attempt_at`, `lease_until`, `started_at`, `finished_at` · `doc_type`, `type_source`, `classification_confidence`, `classification jsonb` · `engine` (`FIXED_READER`,`AI_MODEL`), `reader`, `buyer_format`, `schema_name`, `prompt_version_id FK NULL`, `model` · `checks jsonb`, `record_count` · `error_code`, `error_message`
+Partial UNIQUE (version_id) WHERE status in (`QUEUED`,`RUNNING`): one open run per version · INDEX (status, next_attempt_at) · (company_id, created_at DESC) · (version_id, created_at DESC).
+
+### ai.draft
+[B][C] · `run_id`, `document_id`, `version_id FK` · `record_no` · `doc_type`, `schema_name`, `engine`, `reader`, `reference`, `title` · `extracted_payload jsonb` (as read, never changed) · `payload jsonb` (current) · `reader_checks`, `validation_issues`, `rule_results`, `matches jsonb` · `blocking bool` · `classification_confidence`, `confidence numeric`, `band` CHECK in (`GREEN`,`AMBER`,`RED`) · `status` CHECK in (`READY_FOR_REVIEW`,`PENDING_APPROVAL`,`SAVED`,`REJECTED`,`SUPERSEDED`), `status_reason` · `correction_count` · `reviewed_by/at`, `submitted_by/at`, `approval_request_id`, `decided_at` · `target_subject_type`, `saved_subject_id`, `saved_ref`, `saved_path`
+CHECK: `PENDING_APPROVAL` needs an approval request and a submitter; `SAVED` needs the saved record, its type and the decision time; `REJECTED` needs a reason.
+
+### ai.extraction_field
+[B][C], no audit · `draft_id FK CASCADE` · `path` (`lines.L002.sizes.M`) · `label`, `position`, `required` · `extracted_value`, `value jsonb` · `support`, `match_score NULL`, `rule_cap`, `confidence` (0–100) · `locator jsonb` (page, or sheet, row and column) · `corrected`, `corrected_by`, `corrected_at`.
+
+### ai.invocation  (every model call)
+[B][C], no audit · `run_id FK NULL` · `task` · `prompt_version_id FK` · `provider`, `model` · `input_tokens`, `output_tokens`, `cost_usd`, `latency_ms` · `outcome` CHECK in (`OK`,`ERROR`,`INVALID_OUTPUT`), `error_code` · `input_sha256`, `output_sha256` · `user_id`. Hashes only, never document text. Not partitioned yet: volume is a few thousand rows a month.
+
+### core.rule_setting
+[B][C] · `rule_code varchar` (CHECK e.g. `ORD-LINE-AMOUNT`) · `enabled` · `params jsonb` · `note` — UNIQUE (company_id, rule_code). Used by the Business Rules Engine for AI drafts and, later, for human entry.
+
+**RLS.** Company RLS on every table except `ai.prompt` and `ai.prompt_version` (group RLS). `ai.invocation` has SELECT and INSERT policies only, so the API role cannot change or delete the call log.
+
+**Jobs.** `manage.py process_ai_runs` every minute (owner role): claims a run with `SKIP LOCKED` and a 10-minute lease, classifies and extracts outside a transaction, writes the drafts in one short transaction. Retries after 1, 5 and 25 minutes; `FAILED` after 4 attempts. **Events**: it listens to `DocumentVersionProcessed` and `DocumentTypeConfirmed`.

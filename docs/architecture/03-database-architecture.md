@@ -390,7 +390,14 @@ erDiagram
     SHIPMENT ||--o{ COMMERCIAL_INVOICE : "buyer CI"
     COMMERCIAL_INVOICE ||--o{ COMMERCIAL_INVOICE_LINE : lines
     SHIPMENT ||--o{ PACKING_LIST : "piece-wise / container-wise"
-    PACKING_LIST ||--o{ CARTON_DETAIL : cartons
+    VENDOR_INVOICE ||--o{ VENDOR_INVOICE_LINE : lines
+    VENDOR_INVOICE ||--o| PACKING_LIST : "factory side"
+    COMMERCIAL_INVOICE ||--o| PACKING_LIST : "buyer side"
+    PACKING_LIST ||--o{ PACKING_LIST_LINE : "carton ranges"
+    PACKING_LIST_LINE ||--o{ PACKING_LIST_LINE_SIZE : "size ratio, UPC"
+    ORDER_PACK ||--o{ PACKING_LIST_LINE : "packed as"
+    CONTAINER ||--o{ BOOKING_LINE : "per buyer PO"
+    INVOICE_PROFILE ||--o{ COMMERCIAL_INVOICE : "printed defaults"
     SHIPMENT ||--o{ SHIPPING_DOCUMENT : "BL draft, COO, IC, GSP"
     COMMERCIAL_INVOICE ||--o{ BANK_SUBMISSION : "bank-to-bank"
     BANK_SUBMISSION ||--o{ COURIER_TRACKING : "tracking nos"
@@ -436,7 +443,7 @@ erDiagram
         decimal invoice_value
         date invoice_date
         date due_date
-        string verification_status "MAKER|CHECKED"
+        string status "DRAFT|SUBMITTED|CHECKED|VERIFIED|RELEASED|CANCELLED"
     }
     BANK_SUBMISSION {
         uuid id PK
@@ -458,6 +465,8 @@ erDiagram
         string status
     }
 ```
+
+Packing lists, invoices and bookings are detailed in [09 §5](09-shipping-documents.md#5-data-model): a packing-list line is a carton **range**, and factory and buyer documents are separate records with separate price sources.
 
 ### 4.5 Finance
 
@@ -650,7 +659,7 @@ erDiagram
 1. `SUM(order_line_breakdown.qty)` = `order_style.total_qty` (enforced in domain; checked by nightly integrity job).
 2. Shipment quantity per breakdown line ≤ ordered qty × (1 + allowed tolerance).
 3. Booking / ex-factory without a **passed final inspection** raises a warning to Commercial and the merchant; it does not block (Fortunex decision 18 Nov 2026). Booking **is** blocked until container costing is approved when the cost is above the average CBD freight reserve.
-4. Vendor invoice must match SC/GMPO price exactly (0% tolerance) and shipped qty ≤ SC qty × buyer tolerance; any difference needs approval. Where a buyer LC exists, invoice value ≤ remaining LC balance and ship date ≤ last-ship date.
+4. Vendor invoice must match SC/GMPO price exactly (0% tolerance) and shipped qty ≤ SC qty × buyer tolerance; any difference needs approval. Where a buyer LC exists, invoice value ≤ remaining LC balance and ship date ≤ last-ship date. The factory's invoice takes its price only from the SC and the buyer's commercial invoice only from the Sale Order; neither falls back to the other ([09 §4](09-shipping-documents.md#4-two-sets-of-documents-never-mixed)).
 5. Journal entries balance; posted entries immutable.
 6. Approvals cannot be performed by the document creator where SoD is configured.
 7. Revising an approved Sale Order or Sales Contract creates a new revision (Rev n + date, Management approval); the previous snapshot is frozen (JSONB snapshot + diff). Banks reject an SC without Rev no. and date.

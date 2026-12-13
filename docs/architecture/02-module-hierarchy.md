@@ -68,6 +68,7 @@ Fortunex ERP
 │   ├── Production follow-up: production & QC file handover, factory/laundry plan,
 │   │   daily production by process (cut/sew/wash/finish/pack) with rejects, WIP (PRM-01…05)
 │   ├── CBD / SC revision to actual PI, 3 weeks before delivery on CMPT orders (PRM-06)
+│   ├── Packing specification per style × factory × size: piece weight, carton tare, carton size (doc 09)
 │   ├── Packing-list review vs PO: size ratio, UPC, cartons (PRM-07)
 │   └── PO / shipment tracker, buyer-wise weekly production status (PRM-08, #30, #31)
 │
@@ -97,7 +98,8 @@ Fortunex ERP
 │   ├── Forwarder booking (Excel/email), cut-offs, CFS handover, stuffing report upload
 │   │   → auto-fill container, seal, vessel, ETD/ETA, BL no. (COM-05…07)
 │   ├── Documents: vendor invoice & PL upload → buyer commercial invoice, piece-wise and container-wise PL,
-│   │   BL draft, COO, GSP/REX; price/qty check vs SC; maker–checker; merchant verification (COM-08/09)
+│   │   BL draft, COO, GSP/REX; price/qty check vs SC; maker–checker; merchant verification (COM-08/09);
+│   │   factory set at SC price and buyer set at sale price, built from the order's packs (doc 09)
 │   ├── Inspection Certificate (IC) to factory; bank-to-bank dispatch, courier tracking, BOE;
 │   │   bank-specific formats (Mashreq, Dhaka Bank, DBS, ICICI…) (COM-10/11)
 │   ├── Buyer LC record (optional, e.g. Arvind) linked to SC / invoice
