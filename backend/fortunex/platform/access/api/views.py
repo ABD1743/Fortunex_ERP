@@ -24,7 +24,9 @@ from fortunex.platform.access.api.serializers import (
 )
 from fortunex.platform.access.domain.rules import MAX_DELEGATION_DAYS
 from fortunex.platform.access.models import BusinessTeam, Delegation
+from fortunex.shared_kernel.application.authorization import record_scope
 from fortunex.shared_kernel.application.context import RequestContext, current_context
+from fortunex.shared_kernel.application.permissions import declared_permissions
 from fortunex.shared_kernel.domain.errors import AuthenticationRequired, ValidationFailed
 
 
@@ -48,9 +50,28 @@ def _uuid(request: Request, name: str) -> UUID | None:
 class TeamListView(APIView):
     """The active teams by name, to choose from. Names only: not who is in them."""
 
-    @extend_schema(tags=["access"], responses=BusinessTeamSerializer(many=True))
+    @extend_schema(
+        tags=["access"],
+        parameters=[
+            OpenApiParameter(
+                "for",
+                str,
+                description="Permission codes, comma separated: only the teams for which the person holds "
+                "one of them in the active company",
+            )
+        ],
+        responses=BusinessTeamSerializer(many=True),
+    )
     def get(self, request: Request) -> Response:
-        teams = BusinessTeam.objects.filter(group_id=_ctx().group_id, is_active=True).order_by("name")
+        ctx = _ctx()
+        teams = list(BusinessTeam.objects.filter(group_id=ctx.group_id, is_active=True).order_by("name"))
+        if "for" in request.query_params:
+            codes = {c for c in request.query_params["for"].split(",") if c}
+            if not codes or codes - set(declared_permissions()):
+                raise ValidationFailed(details={"for": ["Unknown permission."]})
+            company = ctx.active_company_id
+            scopes = [record_scope(ctx, c, company_id=company) for c in codes] if company else []
+            teams = [t for t in teams if any(s.covers_team(t.pk) for s in scopes)]
         return Response(BusinessTeamSerializer(teams, many=True).data)
 
 

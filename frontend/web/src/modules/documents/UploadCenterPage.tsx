@@ -44,7 +44,7 @@ export function UploadCenterPage() {
   const upload = useUpload();
   const [picked, setPicked] = useState<Picked[]>([]);
   const [docType, setDocType] = useState("");
-  const { mine, choices } = useTeamChoices();
+  const { mine, choices } = useTeamChoices("documents.upload", "documents.manage");
   const [chosenTeam, setTeam] = useState<string | null>(null);
   const team = chosenTeam ?? (mine.length === 1 ? mine[0]!.id : "");
   const [comment, setComment] = useState("");
@@ -140,21 +140,23 @@ export function UploadCenterPage() {
                 </MenuItem>
               ))}
             </TextField>
-            <TextField
-              select
-              label="Team"
-              value={choices.some((t) => t.id === team) ? team : ""}
-              onChange={(event) => setTeam(event.target.value)}
-              sx={{ minWidth: 200 }}
-              helperText={team ? "This team will see the files" : "Found from the buyer, when one team serves it"}
-            >
-              <MenuItem value="">Not chosen</MenuItem>
-              {choices.map((t) => (
-                <MenuItem key={t.id} value={t.id}>
-                  {t.name}
-                </MenuItem>
-              ))}
-            </TextField>
+            {choices.length > 0 && (
+              <TextField
+                select
+                label="Team"
+                value={choices.some((t) => t.id === team) ? team : ""}
+                onChange={(event) => setTeam(event.target.value)}
+                sx={{ minWidth: 200 }}
+                helperText={team ? "This team will see the files" : "Found from the buyer, when one team serves it"}
+              >
+                <MenuItem value="">Not chosen</MenuItem>
+                {choices.map((t) => (
+                  <MenuItem key={t.id} value={t.id}>
+                    {t.name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
             <TextField
               label="Comment"
               value={comment}

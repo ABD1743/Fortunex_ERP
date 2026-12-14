@@ -37,7 +37,7 @@ export function DocumentsPage() {
   const [params, setParams] = useSearchParams();
   const types = useDocumentTypes();
   const { can } = useAccess();
-  const { choices } = useTeamChoices();
+  const { choices } = useTeamChoices("documents.view");
   const [search, setSearch] = useState(params.get("search") ?? "");
   const [page, setPage] = useState(1);
   const filters: DocumentFilters = {

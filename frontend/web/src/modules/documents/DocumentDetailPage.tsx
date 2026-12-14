@@ -287,7 +287,7 @@ function TeamField({
   busy: boolean;
   onChange: (team: string | null) => void;
 }) {
-  const { mine, choices } = useTeamChoices();
+  const { mine, choices } = useTeamChoices("documents.upload", "documents.manage");
   const current = document.business_team;
   const maySet = document.allowed_actions.includes("set_team");
   const options = current && !choices.some((t) => t.id === current.id) ? [current, ...choices] : choices;

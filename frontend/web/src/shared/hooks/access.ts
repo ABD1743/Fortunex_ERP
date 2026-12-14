@@ -16,15 +16,18 @@ export function useAccess() {
   return { can };
 }
 
-/** The teams a person may choose: their own, or every team when they work for all of them. */
-export function useTeamChoices(): { mine: Team[]; choices: Team[] } {
+/**
+ * The teams to choose from: those for which the person holds one of the permissions in the active
+ * company, as the server will check it. ``mine`` are the ones among them they are a member of.
+ */
+export function useTeamChoices(...permissions: string[]): { mine: Team[]; choices: Team[] } {
   const api = useApi();
-  const mine = useCompany().me?.teams ?? [];
-  const all = useQuery({
-    queryKey: ["access", "teams"],
-    queryFn: ({ signal }) => api.get<Team[]>("/api/v1/access/teams", { signal }),
+  const { me } = useCompany();
+  const wanted = permissions.join(",");
+  const { data: choices = [] } = useQuery({
+    queryKey: ["access", "teams", wanted, me?.active_company_id],
+    queryFn: ({ signal }) => api.get<Team[]>(`/api/v1/access/teams?for=${wanted}`, { signal }),
     staleTime: 10 * 60_000,
-    enabled: mine.length === 0,
   });
-  return { mine, choices: mine.length > 0 ? mine : (all.data ?? []) };
+  return { mine: (me?.teams ?? []).filter((t) => choices.some((c) => c.id === t.id)), choices };
 }

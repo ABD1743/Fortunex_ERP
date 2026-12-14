@@ -14,7 +14,7 @@ function render(document = detail, send: (...args: unknown[]) => unknown = () =>
   const api = fakeApi(
     {
       "/api/v1/documents/types": types,
-      "/api/v1/access/teams": [rani, { id: "team-amit", code: "AMIT", name: "Team Amit" }],
+      "/api/v1/access/teams?for=documents.upload,documents.manage": [rani, { id: "team-amit", code: "AMIT", name: "Team Amit" }],
       "/api/v1/documents/doc-1": document,
       "/api/v1/documents/versions/ver-1/text": text,
     },

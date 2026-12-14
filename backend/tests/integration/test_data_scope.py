@@ -7,13 +7,14 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from fortunex.platform.access.models import BusinessTeamMember, DataScope, UserRole
+from fortunex.platform.access.models import BusinessTeam, BusinessTeamMember, DataScope, UserRole
 from fortunex.platform.ai import review, worker
 from fortunex.platform.ai.domain.rules import DraftStatus
 from fortunex.platform.ai.models import Draft, ExtractionRun
 from fortunex.platform.approvals.policies import PolicySpec, create_policy
 from fortunex.platform.audit.models import AuditLog
 from fortunex.platform.documents import services as documents
+from fortunex.platform.documents import visibility
 from fortunex.platform.documents.models import Document
 from fortunex.platform.identity.models import UserCompanyAccess
 from fortunex.shared_kernel.application.context import RequestContext, use_context
@@ -317,3 +318,22 @@ def test_team_and_buyer_are_found_with_the_restricted_database_login(world, as_a
     assert (draft.customer_party_id, draft.business_team_id) == (buyer.pk, world.team("RANI").pk)
     with as_app_role(world.ctx("rani.head")):
         assert list(review.drafts()) == [draft]
+
+
+def test_the_teams_offered_for_an_upload_are_the_ones_the_server_accepts(world, api):
+    """Offering more would let people choose a team and then refuse their upload."""
+    path = "/api/v1/access/teams"
+    everyone = {t["code"] for t in api(world.people["admin"]).get(path).json()}
+    assert len(everyone) == 7
+    for key in world.people:
+        client = api(world.people[key])
+        offered = client.get(f"{path}?for=documents.upload,documents.manage").json()
+        with world.as_(key):
+            accepted = {
+                t.code
+                for t in BusinessTeam.objects.filter(group=world.tenant["group"])
+                if visibility.may_give_to(world.ctx(key), world.tenant["fx"].pk, t.pk)
+            }
+        assert {t["code"] for t in offered} == accepted, key
+    assert client.get(f"{path}?for=no.such").status_code == 400
+    assert api(world.people["admin"]).get(f"{path}?for=documents.upload").json() == []

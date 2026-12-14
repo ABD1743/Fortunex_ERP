@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { fakeApi, renderPage } from "@/test/render";
@@ -6,7 +6,10 @@ import { fakeApi, renderPage } from "@/test/render";
 import { batch, page, types } from "./fixtures";
 import { UploadCenterPage } from "./UploadCenterPage";
 
+const rani = { id: "team-rani", code: "RANI", name: "Team Rani" };
+const teams = "/api/v1/access/teams?for=documents.upload,documents.manage";
 const routes = {
+  [teams]: [rani],
   "/api/v1/documents/types": types,
   "/api/v1/documents/intake?page=1": page([]),
   "/api/v1/documents/intake/batch-1": batch,
@@ -39,6 +42,18 @@ describe("UploadCenterPage", () => {
     expect(form.getAll("files")).toHaveLength(2);
     expect(form.get("doc_type")).toBe("BUYER_PO");
     expect(form.get("business_team_id")).toBe("team-rani"); // the only team of the person
+  });
+
+  it("offers no team to who may not choose one, and sends none", async () => {
+    const api = fakeApi({ ...routes, [teams]: [] }, undefined, () => batch);
+    renderPage(<UploadCenterPage />, { api, path: "/documents/upload" });
+    fireEvent.drop(screen.getByTestId("drop-zone"), { dataTransfer: { files: [pdf("a.pdf")] } });
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(teams, expect.anything()));
+    expect(screen.queryByLabelText("Team")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Upload 1 file" }));
+    await screen.findByRole("table", { name: "Upload result" });
+    const [, form] = api.upload.mock.calls[0]! as [string, FormData];
+    expect(form.get("business_team_id") ?? "").toBe("");
   });
 
   it("refuses unsupported and empty files before sending", async () => {
