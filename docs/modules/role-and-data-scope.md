@@ -436,7 +436,7 @@ Each step leaves `main` working. Until step 4 is complete, roles and teams outsi
 
 Columns on existing tables come with the step that uses them: team and customer on `core.document` and `ai.draft` in step 2, delegation on the approval tables in step 3. Codes marked *(new)* in §5.1 are declared when the code first checks them, so a role never shows a switch that does nothing.
 
-**User import.** Names, e-mails, companies, roles and teams come from a spreadsheet the administrator uploads. It is checked first (unknown role, missing company, conflicts) and shown as a list before anything is written. The current user list has 30 people but **no company access filled in**, so that column must be completed first. No personal data is stored in the repository.
+**User import.** Built as the command `import_people`, which the administrator runs: see [People and sign-in](people-and-sign-in.md). As designed: names, e-mails, companies, roles and teams come from a spreadsheet the administrator uploads. It is checked first (unknown role, missing company, conflicts) and shown as a list before anything is written. The current user list has 30 people but **no company access filled in**, so that column must be completed first. No personal data is stored in the repository.
 
 **Outside this module:** departments and reporting lines (HR), delegation created from an approved leave request (HR), external factory users, security in Power BI (uses the same rules through a view, with the reporting module).
 

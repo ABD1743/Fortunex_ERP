@@ -10,7 +10,8 @@ only supported database (schemas, row-level security, partitioning).
 | `config/` | settings per environment (`dev`, `test`, `prod`), URLs, WSGI/ASGI |
 | `fortunex/shared_kernel/` | framework-free domain primitives (UUIDv7 ids, errors), request context, base models, RLS SQL helpers, problem+json errors |
 | `fortunex/platform/tenancy/` | tenant group → companies → locations (`core` schema), business holidays and calendars, RLS functions and policies |
-| `fortunex/platform/identity/` | users and company access (`adm`), Entra ID token validation, request-context middleware, `/api/v1/me` |
+| `fortunex/modules/hr/` | employee register, import of people, first passwords |
+| `fortunex/platform/identity/` | users and company access (`adm`), Entra ID token validation, sign-in with employee ID and password, request-context middleware, `/api/v1/me` |
 | `fortunex/platform/audit/` | append-only, partitioned, hash-chained `audit.audit_log`; automatic model auditing |
 | `fortunex/platform/observability/` | correlation ids, JSON logs, health probes |
 | `fortunex/platform/approvals/` | SOP approval engine: policies, requests, Day-N deadlines, reminders and escalation ([guide](../docs/modules/approval-engine.md)) |
@@ -52,13 +53,13 @@ copy .env.example .env   # then edit the values
 
 API docs: http://localhost:8000/api/docs/ (development settings only allow anonymous access to the schema).
 
-To run everything together with demo people and no Microsoft sign-in, use the [local demo](../docs/modules/local-demo.md).
+To run everything together with demo people and no Microsoft sign-in, use the [local demo](../docs/modules/local-demo.md). For the real ERP on one PC, with the employees and their own logins, see [People and sign-in](../docs/modules/people-and-sign-in.md).
 
 ## Quality gates (same as CI)
 
 ```powershell
 .venv\Scripts\ruff check . ; .venv\Scripts\ruff format --check .
-.venv\Scripts\mypy fortunex config localdemo
+.venv\Scripts\mypy fortunex config localdemo localerp
 .venv\Scripts\lint-imports
 .venv\Scripts\python -m pytest            # unit + integration (needs PostgreSQL)
 .venv\Scripts\python -m pytest tests/unit # no database needed
@@ -71,6 +72,9 @@ To run everything together with demo people and no Microsoft sign-in, use the [l
 | `bootstrap_db_roles` | every deployment, before and after `migrate` (creates `fx_app`, grants) |
 | `migrate` | every deployment (pre-deploy job) |
 | `bootstrap_group` | every deployment; idempotent seed of Fortunex entities |
+| `import_people` | enter employees, logins, roles and teams from HR's list and the user list (dry run unless `--apply`) |
+| `set_login` | switch a person's login off or on |
+| `issue_passwords` | first passwords for people with a login and no password, into a new file |
 | `provision_user` | grant a person access to companies |
 | `sync_permissions`, `seed_access` | every deployment, after `bootstrap_group`; the permission catalogue, 18 standard roles, separation-of-duties rules and 7 business teams. Changes made by an administrator stay |
 | `grant_role`, `revoke_role` | appoint the first administrator and the first Management user: `--email … --role SYSTEM_ADMIN --reason …`; later only with `--break-glass` (everyone concerned is told) |

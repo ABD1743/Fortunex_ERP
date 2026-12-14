@@ -5,6 +5,7 @@ import CurrencyExchangeOutlined from "@mui/icons-material/CurrencyExchangeOutlin
 import DescriptionOutlined from "@mui/icons-material/DescriptionOutlined";
 import FactCheckOutlined from "@mui/icons-material/FactCheckOutlined";
 import FactoryOutlined from "@mui/icons-material/FactoryOutlined";
+import GroupsOutlined from "@mui/icons-material/GroupsOutlined";
 import HomeOutlined from "@mui/icons-material/HomeOutlined";
 import InboxOutlined from "@mui/icons-material/InboxOutlined";
 import Inventory2Outlined from "@mui/icons-material/Inventory2Outlined";
@@ -65,6 +66,13 @@ export const navItems: NavItem[] = [
     label: "Currencies",
     icon: <CurrencyExchangeOutlined fontSize="small" />,
     group: "Master data",
+  },
+  {
+    path: "/administration/employees",
+    label: "Employees",
+    icon: <GroupsOutlined fontSize="small" />,
+    group: "Administration",
+    anyOf: ["hr.view_employees"],
   },
   {
     path: "/administration/companies",

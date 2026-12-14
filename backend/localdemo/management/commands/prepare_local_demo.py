@@ -8,18 +8,15 @@ database. Run with ``--settings config.settings.localdemo`` (``scripts/local-dem
 from __future__ import annotations
 
 import os
-import secrets
 import shutil
 from pathlib import Path
 from uuid import uuid4
 
-import psycopg
 from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
-from psycopg import sql
 
 from fortunex.modules.masters import services as masters
 from fortunex.modules.masters.models import BusinessTeamCustomer, Currency, Party
@@ -33,9 +30,8 @@ from fortunex.platform.identity.models import User
 from fortunex.platform.tenancy.models import Company
 from fortunex.shared_kernel.application.context import RequestContext, use_context
 from localdemo import config
+from localdemo.database import create_database, refresh_api_role
 from localdemo.people import PEOPLE, Person
-
-PASSWORD_ENV = "LOCAL_DEMO_API_PASSWORD"  # noqa: S105 (the variable's name)
 
 #: Buyers of the ERP Agent's sample documents. Left out on purpose: the Colombian Falabella company,
 #: so a demonstration can show an order waiting until its buyer is added and approved. The last
@@ -62,7 +58,7 @@ class Command(BaseCommand):
             raise CommandError("The demo is prepared with the owner login, not with the API's.")
         self._database(reset)
         call_command("migrate", interactive=False, verbosity=0)
-        self._api_role()
+        refresh_api_role(config.API_ROLE, config.API_PASSWORD_FILE, self._quiet())
         if not config.FIELD_KEY_FILE.is_file():
             config.FIELD_KEY_FILE.write_text(Fernet.generate_key().decode(), encoding="utf-8")
         with transaction.atomic():
@@ -96,49 +92,12 @@ class Command(BaseCommand):
         return open(os.devnull, "w", encoding="utf-8")
 
     def _database(self, reset: bool) -> None:
-        """CREATE DATABASE needs a connection to another database, outside a transaction."""
-        params = connection.get_connection_params()
-        login = {k: params[k] for k in ("user", "password", "host", "port", "sslmode") if params.get(k)}
-        name = sql.Identifier(config.DATABASE)
-        connection.close()
-        try:
-            with psycopg.connect(**login, dbname="postgres", autocommit=True) as server:
-                if reset:
-                    server.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(name))
-                    documents = Path(settings.FORTUNEX["DOCUMENT_LOCAL_ROOT"])
-                    if documents.is_dir():
-                        shutil.rmtree(documents)
-                    self.stdout.write("The demo's earlier data and documents are deleted.")
-                exists = server.execute(
-                    "SELECT 1 FROM pg_database WHERE datname = %s", [config.DATABASE]
-                ).fetchone()
-                if not exists:
-                    server.execute(
-                        sql.SQL("CREATE DATABASE {} TEMPLATE template0 ENCODING 'UTF8'").format(name)
-                    )
-        except psycopg.OperationalError as exc:
-            raise CommandError(
-                "PostgreSQL does not accept the login of backend/.env (DB_USER, DB_PASSWORD, DB_HOST, "
-                "DB_PORT). Check that the PostgreSQL service runs."
-            ) from exc
-        except psycopg.errors.InsufficientPrivilege as exc:
-            raise CommandError("The login of backend/.env may not create databases (CREATEDB).") from exc
-
-    def _api_role(self) -> None:
-        path = config.API_PASSWORD_FILE
-        if not path.is_file():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(secrets.token_urlsafe(32), encoding="utf-8")
-        os.environ[PASSWORD_ENV] = path.read_text(encoding="utf-8").strip()
-        try:
-            call_command(
-                "bootstrap_db_roles",
-                role=config.API_ROLE,
-                password_env=PASSWORD_ENV,
-                stdout=self._quiet(),
-            )
-        finally:
-            del os.environ[PASSWORD_ENV]
+        create_database(config.DATABASE, drop_first=reset)
+        if reset:
+            documents = Path(settings.FORTUNEX["DOCUMENT_LOCAL_ROOT"])
+            if documents.is_dir():
+                shutil.rmtree(documents)
+            self.stdout.write("The demo's earlier data and documents are deleted.")
 
     @staticmethod
     def _access(person: Person) -> None:

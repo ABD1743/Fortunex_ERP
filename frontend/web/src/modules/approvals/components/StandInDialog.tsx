@@ -13,7 +13,7 @@ import {
 } from "@mui/material";
 import { useState } from "react";
 
-import { fieldError } from "@/modules/masters/components/fieldError";
+import { fieldError } from "@/shared/api/fieldError";
 import { FormProblem } from "@/modules/masters/components/FormProblem";
 
 import { type PersonRef, useCreateStandIn, useStandInOptions } from "../standIn";

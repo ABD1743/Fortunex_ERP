@@ -174,3 +174,29 @@ def test_a_worker_is_started_again_but_a_dead_api_stops_the_demo(tmp_path):
     api.process = SimpleNamespace(poll=lambda: 1)
     with pytest.raises(CommandError, match="api stopped"):
         command._check([api], tmp_path)
+
+
+# --- the real ERP on this PC -----------------------------------------------------------------------
+def test_the_local_erp_runs_on_this_pc_only_and_never_with_debug():
+    import localerp
+    from localerp.apps import LocalErpConfig
+
+    app = LocalErpConfig("localerp", localerp)
+    with override_settings(DEBUG=False, ALLOWED_HOSTS=["localhost"]):
+        app.ready()
+    for bad in ({"DEBUG": True}, {"ALLOWED_HOSTS": ["erp.example.com"]}):
+        wrong = {"DEBUG": False, "ALLOWED_HOSTS": ["localhost"], **bad}
+        with override_settings(**wrong), pytest.raises(ImproperlyConfigured):
+            app.ready()
+
+
+def test_the_local_erp_and_the_demo_share_nothing():
+    from localdemo import config as demo
+    from localerp import config as real
+    from localerp.management.commands.run_local_erp import Command
+
+    names = ("DIR", "API_ROLE", "API_PASSWORD_FILE", "API_PORT", "WEB_PORT")
+    assert not [name for name in names if getattr(demo, name) == getattr(real, name)]
+    assert Command.settings_module == "config.settings.localerp"
+    settings_text = (BACKEND / "config" / "settings" / "localerp.py").read_text("utf-8")
+    assert "localdemo" not in settings_text

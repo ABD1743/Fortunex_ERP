@@ -35,8 +35,10 @@ def django_db_setup(django_db_setup, django_db_blocker):
             f"DO $$ BEGIN CREATE ROLE {APP_ROLE} NOLOGIN NOBYPASSRLS;"
             " EXCEPTION WHEN duplicate_object THEN NULL; END $$;"
         )
-        c.execute(f"GRANT USAGE ON SCHEMA core, adm, audit, ai TO {APP_ROLE}")
-        c.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA core, adm, ai TO {APP_ROLE}")
+        c.execute(f"GRANT USAGE ON SCHEMA core, adm, audit, ai, hr TO {APP_ROLE}")
+        c.execute(
+            f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA core, adm, ai, hr TO {APP_ROLE}"
+        )
         c.execute(f"GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA audit TO {APP_ROLE}")
         c.execute(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA audit TO {APP_ROLE}")
         c.execute(f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA core TO {APP_ROLE}")

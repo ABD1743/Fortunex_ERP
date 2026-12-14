@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     "fortunex.platform.access",
     # Business modules
     "fortunex.modules.masters",
+    "fortunex.modules.hr",
 ]
 
 MIDDLEWARE = [
@@ -99,6 +100,21 @@ ENTRA_AUTHORITY_HOST = env.str("ENTRA_AUTHORITY_HOST", "https://login.microsofto
 ENTRA_REQUIRED_SCOPE = env.str("ENTRA_REQUIRED_SCOPE", "access_as_user")
 ENTRA_JWKS_CACHE_SECONDS = env.int("ENTRA_JWKS_CACHE_SECONDS", 3600)
 
+# --- Sign-in with employee ID and password ---------------------------------------------------------
+# Rules for a password a person chooses. The length does the work; see password_sign_in.py.
+AUTH_PASSWORD_VALIDATORS: list[dict[str, Any]] = [
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {"min_length": 12},
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+        "OPTIONS": {"user_attributes": ("sign_in_name", "email", "display_name")},
+    },
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
 # --- Django REST framework ------------------------------------------------------------------------
 REST_FRAMEWORK: dict[str, Any] = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
@@ -112,7 +128,11 @@ REST_FRAMEWORK: dict[str, Any] = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "EXCEPTION_HANDLER": "fortunex.shared_kernel.api.exceptions.problem_exception_handler",
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.UserRateThrottle"],
-    "DEFAULT_THROTTLE_RATES": {"user": env.str("API_USER_RATE", "1200/min")},
+    "DEFAULT_THROTTLE_RATES": {
+        "user": env.str("API_USER_RATE", "1200/min"),
+        # Per address, and a whole office shares one. The lock per login stops guessing.
+        "sign_in": env.str("API_SIGN_IN_RATE", "120/min"),
+    },
     "UNAUTHENTICATED_USER": None,
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
@@ -161,6 +181,7 @@ SPECTACULAR_SETTINGS: dict[str, Any] = {
         "AiBandEnum": "fortunex.platform.ai.models.BAND_CHOICES",
         "AiLevelEnum": "fortunex.platform.ai.models.LEVEL_CHOICES",
         "AiChangeOpEnum": "fortunex.platform.ai.api.serializers.CHANGE_OP_CHOICES",
+        "EmployeeSignInEnum": "fortunex.modules.hr.api.serializers.SIGN_IN_CHOICES",
         "RuleSeverityEnum": "fortunex.platform.rules.api.serializers.SEVERITY_CHOICES",
     },
 }
@@ -188,6 +209,13 @@ LOGGING: dict[str, Any] = {
 
 # --- Fortunex platform ----------------------------------------------------------------------------
 FORTUNEX: dict[str, Any] = {
+    # Sign-in with employee ID and password beside Microsoft Entra ID.
+    "PASSWORD_SIGN_IN": env.bool("PASSWORD_SIGN_IN", False),
+    # A first password, handed out by an administrator, runs out after this many days.
+    "FIRST_PASSWORD_DAYS": env.int("FIRST_PASSWORD_DAYS", 14),
+    # A session ends after this long without use, and at the latest after this many hours.
+    "SIGN_IN_IDLE_MINUTES": env.int("SIGN_IN_IDLE_MINUTES", 120),
+    "SIGN_IN_MAX_HOURS": env.int("SIGN_IN_MAX_HOURS", 12),
     # Fernet keys for encrypted columns such as bank account numbers: newest first, comma separated.
     # Empty: such values can be neither stored nor shown.
     "FIELD_ENCRYPTION_KEYS": env.list("FIELD_ENCRYPTION_KEYS", []),

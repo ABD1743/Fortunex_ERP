@@ -27,6 +27,7 @@ from django.db import transaction
 from django.urls import URLPattern, get_resolver
 from django.utils import timezone
 
+from fortunex.modules.hr.models import Employee
 from fortunex.modules.masters import company_banks
 from fortunex.modules.masters import services as masters
 from fortunex.modules.masters.models import ExchangeRate, PartyAddress, Season
@@ -116,6 +117,10 @@ def body_for(name: str, records: Records, team: str) -> dict[str, Any]:
     if "/approvals/requests/" in name:  # judged only with the right version
         request = ApprovalRequest.objects.get(pk=records.teams[team]["/api/v1/approvals/requests/"])
         body["row_version"] = request.row_version
+    if name == "POST /api/v1/auth/sign-in":
+        body = {"login": "nobody", "password": "wrong"}
+    if name == "POST /api/v1/auth/change-password":
+        body = {"login": "nobody", "password": "wrong", "new_password": "also wrong"}
     if name == "POST /api/v1/access/delegations":
         day = str(timezone.localdate())
         body = {"delegate_id": str(uuid4()), "starts_on": day, "ends_on": day, "reason": "On leave"}
@@ -185,7 +190,11 @@ def records(world: World, costing_policy, handler, published) -> Records:
         ends_on=timezone.localdate(),
         reason="On leave",
     )
+    employee = Employee.objects.create(
+        group=tenant["group"], employee_no="200999", full_name="Other Person", user=world.people["nobody"]
+    )
     made.shared = {
+        "/api/v1/hr/employees/": str(employee.pk),
         "/api/v1/access/delegations/": str(stand_in.pk),
         "address": str(address.pk),
         "/api/v1/masters/parties/": str(party.pk),

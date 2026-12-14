@@ -21,4 +21,5 @@ DATABASES["default"]["NAME"] = env.str("DB_NAME", "fortunex_test")
 DATABASES["default"]["CONN_MAX_AGE"] = 0
 REST_FRAMEWORK["DEFAULT_THROTTLE_CLASSES"] = []
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+FORTUNEX["PASSWORD_SIGN_IN"] = True
 LOGGING["root"]["level"] = "WARNING"

@@ -189,7 +189,7 @@ def notify(message: Message) -> NotifyResult:
                 group_id=users[rid].group_id,
                 notification_id=n_id,
                 channel=Channel.EMAIL.value,
-                address=users[rid].email,
+                address=users[rid].email or "",
             )
             for n_id, rid in created.items()
             if rid in email_to and users[rid].email
@@ -307,7 +307,7 @@ def _absolute(link: str) -> str:
 def _email_for(n: Notification) -> EmailMessage:
     url = _absolute(n.link)
     return EmailMessage(
-        to=n.recipient.email,
+        to=n.recipient.email or "",
         subject=n.title,
         title=n.title,
         body=n.body,

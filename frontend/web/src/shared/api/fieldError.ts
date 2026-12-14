@@ -1,4 +1,4 @@
-import { ApiProblem } from "@/shared/api/problem";
+import { ApiProblem } from "./problem";
 
 /** The first server message for one field, for a TextField's helper text. */
 export function fieldError(error: unknown, field: string): string | undefined {

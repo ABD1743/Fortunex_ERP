@@ -24,7 +24,7 @@ import { CompanyContext } from "@/shared/hooks/companyContext";
 
 import { type PartyInput, useCountries, useCreateParty, useCurrencies, useParties, useSimilarParties, useUpdateParty } from "./api";
 import { FormProblem } from "./components/FormProblem";
-import { fieldError } from "./components/fieldError";
+import { fieldError } from "@/shared/api/fieldError";
 import { ROLE_LABELS, ROLES, TAX_ID_KINDS, humanize } from "./format";
 import type { PartyDetail, PartyRole } from "./types";
 

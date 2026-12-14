@@ -6,6 +6,8 @@ export interface ApiClientOptions {
   getToken: () => Promise<string>;
   /** Active company sent as X-Company-Id; undefined lets the server pick the default. */
   getCompanyId: () => string | undefined;
+  /** The server answered 401: the session is over. */
+  onUnauthorized?: () => void;
   fetchImpl?: typeof fetch;
   /** XMLHttpRequest constructor for uploads (fetch cannot report upload progress). */
   xhrImpl?: typeof XMLHttpRequest;
@@ -52,6 +54,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       if (error instanceof DOMException && error.name === "AbortError") throw error;
       throw new ApiProblem({ status: 0, code: "network_error", title: "Cannot reach Fortunex ERP. Check your connection." });
     }
+    if (response.status === 401) options.onUnauthorized?.();
     if (!response.ok) throw await problemFromResponse(response);
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
@@ -86,6 +89,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
           resolve(body as T);
           return;
         }
+        if (xhr.status === 401) options.onUnauthorized?.();
         reject(
           isProblemBody(body)
             ? new ApiProblem(body)

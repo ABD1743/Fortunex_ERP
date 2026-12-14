@@ -5,6 +5,10 @@ export interface AuthSession {
   /** A valid access token for the Fortunex ERP API. */
   getToken: () => Promise<string>;
   signOut: () => void;
+  /** Signed in with a Fortunex password, which the person can change here. */
+  passwordLogin?: boolean;
+  /** The server no longer accepts the session: ask for a new sign-in. */
+  onSessionEnded?: () => void;
 }
 
 export const AuthContext = createContext<AuthSession | null>(null);

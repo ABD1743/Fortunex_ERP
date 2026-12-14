@@ -1,13 +1,13 @@
 import { type Configuration, LogLevel, PublicClientApplication } from "@azure/msal-browser";
 
-import type { AppConfig } from "./config";
+import type { EntraConfig } from "./config";
 
 /**
  * MSAL for the "Fortunex ERP Web" single-page app registration.
  * Tokens are cached in sessionStorage (cleared when the tab closes) rather than localStorage,
  * which limits exposure on shared office PCs.
  */
-export function createMsal(config: AppConfig): PublicClientApplication {
+export function createMsal(config: EntraConfig): PublicClientApplication {
   const msalConfig: Configuration = {
     auth: {
       clientId: config.entraClientId,

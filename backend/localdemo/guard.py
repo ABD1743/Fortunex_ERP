@@ -16,9 +16,12 @@ CLOUD_VARIABLES = (
 
 
 def problems(*, debug: bool, allowed_hosts: Iterable[str], environ: Mapping[str, str]) -> list[str]:
+    out = [] if debug else ["DEBUG is off: this is not a development server."]
+    return out + reachable_from_outside(allowed_hosts=allowed_hosts, environ=environ)
+
+
+def reachable_from_outside(*, allowed_hosts: Iterable[str], environ: Mapping[str, str]) -> list[str]:
     out = []
-    if not debug:
-        out.append("DEBUG is off: this is not a development server.")
     others = sorted(set(allowed_hosts) - LOOPBACK_NAMES)
     if others:
         out.append(f"ALLOWED_HOSTS has names other computers use: {', '.join(others)}.")

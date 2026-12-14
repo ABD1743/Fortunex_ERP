@@ -31,7 +31,7 @@ import { useAccess } from "@/shared/hooks/access";
 
 import { type SeasonFilters, type SeasonInput, useParties, useSaveSeason, useSeasons } from "./api";
 import { FormProblem } from "./components/FormProblem";
-import { fieldError } from "./components/fieldError";
+import { fieldError } from "@/shared/api/fieldError";
 import { SEASON_TYPES, formatDate, humanize } from "./format";
 import type { Season } from "./types";
 

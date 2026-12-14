@@ -1,11 +1,12 @@
 import { EventType, type AuthenticationResult } from "@azure/msal-browser";
-import { StrictMode } from "react";
+import { type ReactNode, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./app/App";
 import { loadConfig } from "./app/config";
 import { EntraSignIn } from "./app/EntraSignIn";
 import { createMsal } from "./app/msal";
+import { SignInGate } from "./app/signin/SignInGate";
 
 async function start(): Promise<void> {
   const root = createRoot(document.getElementById("root")!);
@@ -27,7 +28,16 @@ async function start(): Promise<void> {
     root.render(<p style={{ fontFamily: "Segoe UI, sans-serif", padding: 24 }}>{(error as Error).message}</p>);
     return;
   }
-  const msal = createMsal(config);
+  const { entra, passwordSignIn, apiBaseUrl } = config;
+  if (!entra) {
+    root.render(
+      <StrictMode>
+        <App apiBaseUrl={apiBaseUrl} signIn={(app) => <SignInGate apiBaseUrl={apiBaseUrl}>{app}</SignInGate>} />
+      </StrictMode>,
+    );
+    return;
+  }
+  const msal = createMsal(entra);
   await msal.initialize();
   const result = await msal.handleRedirectPromise();
   if (result?.account) msal.setActiveAccount(result.account);
@@ -39,15 +49,24 @@ async function start(): Promise<void> {
     }
   });
 
+  const withMicrosoft = (app: ReactNode) => (
+    <EntraSignIn msal={msal} config={entra}>
+      {app}
+    </EntraSignIn>
+  );
   root.render(
     <StrictMode>
       <App
-        apiBaseUrl={config.apiBaseUrl}
-        signIn={(app) => (
-          <EntraSignIn msal={msal} config={config}>
-            {app}
-          </EntraSignIn>
-        )}
+        apiBaseUrl={apiBaseUrl}
+        signIn={(app) =>
+          passwordSignIn ? (
+            <SignInGate apiBaseUrl={apiBaseUrl} microsoft={{ signedIn: msal.getActiveAccount() !== null, wrap: withMicrosoft }}>
+              {app}
+            </SignInGate>
+          ) : (
+            withMicrosoft(app)
+          )
+        }
       />
     </StrictMode>,
   );

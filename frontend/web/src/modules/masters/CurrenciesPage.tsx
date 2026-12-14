@@ -32,7 +32,7 @@ import { useAccess } from "@/shared/hooks/access";
 
 import { type RateInput, useAddRate, useCurrencies, useDeleteRate, useExchangeRates, useUpdateCurrency } from "./api";
 import { FormProblem } from "./components/FormProblem";
-import { fieldError } from "./components/fieldError";
+import { fieldError } from "@/shared/api/fieldError";
 import { RATE_TYPES, formatDate, humanize } from "./format";
 
 const PAGE_SIZE = 50;

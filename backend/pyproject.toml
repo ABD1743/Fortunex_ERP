@@ -33,7 +33,7 @@ ignore = [
 "fortunex/shared_kernel/infrastructure/models.py" = ["DJ012"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["fortunex", "config", "localdemo"]
+known-first-party = ["fortunex", "config", "localdemo", "localerp"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -79,6 +79,7 @@ source_modules = [
   "fortunex.platform.notifications.domain",
   "fortunex.platform.documents.domain",
   "fortunex.modules.masters.domain",
+  "fortunex.modules.hr.domain",
   "fortunex.platform.ai.domain",
   "fortunex.platform.rules.engine",
   "fortunex.platform.access.domain",

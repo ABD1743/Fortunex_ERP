@@ -5,7 +5,7 @@ import { type ReactNode, useMemo } from "react";
 import { AuthContext, type AuthSession } from "@/shared/auth/authContext";
 
 import { Centered } from "./Centered";
-import type { AppConfig } from "./config";
+import type { EntraConfig } from "./config";
 
 /** Microsoft Entra ID sign-in (MSAL, redirect flow) around the application. */
 export function EntraSignIn({
@@ -14,7 +14,7 @@ export function EntraSignIn({
   children,
 }: {
   msal: PublicClientApplication;
-  config: AppConfig;
+  config: EntraConfig;
   children: ReactNode;
 }) {
   const session = useMemo<AuthSession>(

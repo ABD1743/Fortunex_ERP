@@ -21,7 +21,7 @@ function initials(name: string): string {
 }
 
 export function TopBar({ onToggleNav }: { onToggleNav: () => void }) {
-  const { signOut } = useAuth();
+  const { signOut, passwordLogin } = useAuth();
   const { me } = useCompany();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 
@@ -48,7 +48,7 @@ export function TopBar({ onToggleNav }: { onToggleNav: () => void }) {
         <Box sx={{ flexGrow: 1 }} />
         <CompanySwitcher />
         <NotificationBell />
-        <Tooltip title={me ? `${me.display_name} (${me.email})` : "Account"}>
+        <Tooltip title={me ? [me.display_name, me.email && `(${me.email})`].filter(Boolean).join(" ") : "Account"}>
           <IconButton color="inherit" onClick={(e) => setAnchor(e.currentTarget)} aria-label="Account menu">
             <Avatar sx={{ width: 28, height: 28, fontSize: 12, fontWeight: 600, bgcolor: tokens.yellow, color: tokens.charcoal }}>
               {me ? initials(me.display_name) : ""}
@@ -67,6 +67,11 @@ export function TopBar({ onToggleNav }: { onToggleNav: () => void }) {
           <MenuItem component={RouterLink} to="/settings/notifications" onClick={() => setAnchor(null)}>
             Notification settings
           </MenuItem>
+          {passwordLogin && (
+            <MenuItem component={RouterLink} to="/settings/password" onClick={() => setAnchor(null)}>
+              Change password
+            </MenuItem>
+          )}
           <MenuItem onClick={signOut}>Sign out</MenuItem>
         </Menu>
       </Toolbar>

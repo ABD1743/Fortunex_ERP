@@ -14,7 +14,8 @@ export interface Company {
 
 export interface Me {
   id: string;
-  email: string;
+  /** Null for who has no mailbox of their own. */
+  email: string | null;
   display_name: string;
   job_title: string;
   group_id: string;

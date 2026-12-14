@@ -15,7 +15,7 @@ import {
 import { useState } from "react";
 
 import { useCurrencies } from "@/modules/masters/api";
-import { fieldError } from "@/modules/masters/components/fieldError";
+import { fieldError } from "@/shared/api/fieldError";
 import { FormProblem } from "@/modules/masters/components/FormProblem";
 import type { Company } from "@/shared/api/types";
 

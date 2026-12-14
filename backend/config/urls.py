@@ -13,6 +13,7 @@ api_v1 = [
     path("ai/", include("fortunex.platform.ai.api.urls")),
     path("rules/", include("fortunex.platform.rules.api.urls")),
     path("masters/", include("fortunex.modules.masters.api.urls")),
+    path("hr/", include("fortunex.modules.hr.api.urls")),
 ]
 
 urlpatterns = [

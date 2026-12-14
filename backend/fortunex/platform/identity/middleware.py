@@ -75,8 +75,7 @@ class RequestContextMiddleware:
             return base
         sid = transaction.savepoint()
         try:
-            identity = services.get_token_validator().validate(token.strip())
-            user = services.find_user(identity)
+            user = services.user_of_token(token.strip())
             requested = services.parse_company_header(request.META.get(self.company_header))
             ctx = services.build_context(user, base, requested)
         except DomainError as exc:

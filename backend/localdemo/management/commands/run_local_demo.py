@@ -17,7 +17,8 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO
+from types import ModuleType
+from typing import IO, ClassVar
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -84,17 +85,25 @@ def port_in_use(port: int) -> bool:
 
 class Command(BaseCommand):
     help = "Run the local demo (API, workers, web app) until Ctrl+C."
+    # What the local ERP (``localerp``) has differently.
+    title = "Fortunex ERP local demo"
+    prepare = "prepare_local_demo"
+    settings_module = "config.settings.localdemo"
+    place: ModuleType = config
+    api_env: ClassVar[dict[str, str]] = {"LOCAL_DEMO_PROCESS": "api"}
+    web_mode = "localdemo"
+    web_env: ClassVar[dict[str, str]] = {}
 
     def handle(self, *args, **options):
-        if not config.API_PASSWORD_FILE.is_file():
-            raise CommandError("Run prepare_local_demo first.")
-        for port in (config.API_PORT, config.WEB_PORT):
+        if not self.place.API_PASSWORD_FILE.is_file():
+            raise CommandError(f"Run {self.prepare} first.")
+        for port in (self.place.API_PORT, self.place.WEB_PORT):
             if port_in_use(port):
                 raise CommandError(
-                    f"Port {port} is in use: another Fortunex server (or the demo itself) is running. "
+                    f"Port {port} is in use: another Fortunex server is running (perhaps this one already). "
                     "Stop it first."
                 )
-        logs = config.DIR / "logs"
+        logs = self.place.DIR / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         programs = self._programs()
         interrupted = False
@@ -102,9 +111,7 @@ class Command(BaseCommand):
             for program in programs:
                 program.start(logs)
             self._wait_until_ready(programs, logs)
-            self.stdout.write(
-                self.style.SUCCESS(f"\nFortunex ERP local demo: http://localhost:{config.WEB_PORT}")
-            )
+            self.stdout.write(self.style.SUCCESS(f"\n{self.title}: http://localhost:{self.place.WEB_PORT}"))
             self.stdout.write(f"Logs: {logs}\nPress Ctrl+C to stop.\n")
             self._watch(programs, logs)
         except KeyboardInterrupt:
@@ -113,7 +120,7 @@ class Command(BaseCommand):
         finally:
             for program in reversed(programs):
                 program.stop(ending=interrupted)
-        self.stdout.write("The local demo is stopped.")
+        self.stdout.write(f"{self.title} is stopped.")
 
     def _programs(self) -> list[Program]:
         backend = Path(settings.BASE_DIR)
@@ -124,23 +131,21 @@ class Command(BaseCommand):
             raise CommandError("The web app is not installed: run 'npm ci' in frontend/web (needs Node 22+).")
 
         def manage(*args: str) -> list[str]:
-            return [sys.executable, "-u", "manage.py", *args, "--settings", "config.settings.localdemo"]
+            return [sys.executable, "-u", "manage.py", *args, "--settings", self.settings_module]
 
-        address = f"127.0.0.1:{config.API_PORT}"
+        address = f"127.0.0.1:{self.place.API_PORT}"
         poll = ["--duration", "3600"]
         return [
-            Program(
-                "api", manage("runserver", address, "--noreload"), backend, {"LOCAL_DEMO_PROCESS": "api"}
-            ),
+            Program("api", manage("runserver", address, "--noreload"), backend, self.api_env),
             Program("documents", manage("process_documents", *poll), backend, restart=True),
             Program("ai", manage("process_ai_runs", *poll), backend, restart=True),
-            Program("web", [node, str(vite), "--mode", "localdemo"], web),
+            Program("web", [node, str(vite), "--mode", self.web_mode], web, self.web_env),
         ]
 
     def _wait_until_ready(self, programs: list[Program], logs: Path) -> None:
         waiting = {
-            "API and database": f"http://127.0.0.1:{config.API_PORT}/health/ready",
-            "web app": f"http://localhost:{config.WEB_PORT}/",
+            "API and database": f"http://127.0.0.1:{self.place.API_PORT}/health/ready",
+            "web app": f"http://localhost:{self.place.WEB_PORT}/",
         }
         deadline = time.monotonic() + START_TIMEOUT_S
         while waiting:

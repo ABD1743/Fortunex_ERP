@@ -1,5 +1,7 @@
 # Local demo — Fortunex ERP on one PC
 
+Invented people only: anyone at this PC may choose one. The real ERP with real logins runs separately, see [People and sign-in](people-and-sign-in.md).
+
 Runs the API, the document worker, the AI worker, the web app and PostgreSQL on a Windows 11 PC. It needs no Azure, no Docker and no Microsoft sign-in. Checked on the demo laptop (16 GB RAM, PostgreSQL 17): the programs use about 0.6 GB of memory together.
 
 ## Start

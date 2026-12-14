@@ -4,13 +4,13 @@ import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vite";
 
 // 127.0.0.1, not "localhost": Node may try IPv6 first, where Django does not listen.
-const API = "http://127.0.0.1:8000";
+const API = `http://127.0.0.1:${process.env.FX_API_PORT ?? "8000"}`;
 
 export default defineConfig(({ mode }) => ({
   plugins: [react()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: {
-    port: 5173,
+    port: Number(process.env.FX_WEB_PORT ?? "5173"),
     strictPort: true,
     // Local API (Django) — avoids CORS in development. Production serves both behind Front Door.
     proxy: {

@@ -17,6 +17,7 @@ import { DocumentDetailPage } from "@/modules/documents/DocumentDetailPage";
 import { DocumentsPage } from "@/modules/documents/DocumentsPage";
 import { ProcessingQueuePage } from "@/modules/documents/ProcessingQueuePage";
 import { UploadCenterPage } from "@/modules/documents/UploadCenterPage";
+import { EmployeesPage } from "@/modules/hr/EmployeesPage";
 import { CurrenciesPage } from "@/modules/masters/CurrenciesPage";
 import { PARTY_KINDS } from "@/modules/masters/format";
 import { PartyDetailPage } from "@/modules/masters/PartyDetailPage";
@@ -24,6 +25,7 @@ import { PartyListPage } from "@/modules/masters/PartyListPage";
 import { SeasonsPage } from "@/modules/masters/SeasonsPage";
 import { NotificationSettingsPage } from "@/modules/notifications/NotificationSettingsPage";
 import { NotificationsPage } from "@/modules/notifications/NotificationsPage";
+import { PasswordPage } from "@/modules/settings/PasswordPage";
 import { HomePage } from "@/modules/home/HomePage";
 import { ApiProvider } from "@/shared/api/ApiProvider";
 import { CompanyProvider } from "@/shared/hooks/CompanyProvider";
@@ -53,6 +55,8 @@ const router = createBrowserRouter([
       { path: "masters/currencies", element: <CurrenciesPage /> },
       { path: "notifications", element: <NotificationsPage /> },
       { path: "settings/notifications", element: <NotificationSettingsPage /> },
+      { path: "settings/password", element: <PasswordPage /> },
+      { path: "administration/employees", element: <EmployeesPage /> },
       { path: "administration/companies", element: <CompaniesPage /> },
       { path: "administration/approval-policies", element: <ApprovalPoliciesPage /> },
       { path: "*", element: <Typography variant="h1">Page not found</Typography> },

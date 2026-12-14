@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from fortunex.platform.identity.infrastructure.entra import EntraIdentity, EntraTokenValidator
 from fortunex.platform.identity.models import User, UserCompanyAccess
+from fortunex.platform.identity.password_sign_in import TOKEN_PREFIX, AccountDisabled, user_of_session
 from fortunex.platform.tenancy.db import apply_rls_context
 from fortunex.platform.tenancy.models import Company
 from fortunex.shared_kernel.application.context import RequestContext
@@ -24,11 +25,6 @@ LAST_SEEN_RESOLUTION = timedelta(minutes=15)
 class UserNotProvisioned(AccessDenied):
     code = "user_not_provisioned"
     default_message = "Your account is not set up in Fortunex ERP. Ask the ERP administrator for access."
-
-
-class UserInactive(AccessDenied):
-    code = "user_inactive"
-    default_message = "Your Fortunex ERP account is disabled."
 
 
 class CompanyNotAccessible(AccessDenied):
@@ -59,8 +55,15 @@ def find_user(identity: EntraIdentity) -> User:
     if user is None:
         raise UserNotProvisioned()
     if not user.is_active:
-        raise UserInactive()
+        raise AccountDisabled()
     return user
+
+
+def user_of_token(token: str) -> User:
+    """The person behind a bearer token: one of our own sessions, or one from Microsoft."""
+    if token.startswith(TOKEN_PREFIX):
+        return user_of_session(token)
+    return find_user(get_token_validator().validate(token))
 
 
 def parse_company_header(raw: str | None) -> UUID | None:

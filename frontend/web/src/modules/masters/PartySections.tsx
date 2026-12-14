@@ -28,7 +28,7 @@ import { type ReactNode, useState } from "react";
 
 import { useCountries, usePartyChild, useSaveProfile } from "./api";
 import { FormProblem } from "./components/FormProblem";
-import { fieldError } from "./components/fieldError";
+import { fieldError } from "@/shared/api/fieldError";
 import { ADDRESS_TYPES, CAPABILITIES, CERTIFICATIONS, MATERIAL_CATEGORIES, formatDate, formatNumber, humanize } from "./format";
 import type { Address, Certification, Contact, FactoryProfile, PartyDetail, SupplierProfile } from "./types";
 
