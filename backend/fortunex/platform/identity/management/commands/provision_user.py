@@ -13,7 +13,8 @@ from uuid import UUID
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from fortunex.platform.identity.models import User, UserCompanyAccess
+from fortunex.platform.identity.models import User
+from fortunex.platform.identity.services import give_companies
 from fortunex.platform.tenancy.models import Company, TenantGroup
 
 
@@ -57,11 +58,5 @@ class Command(BaseCommand):
             user.save()
             self.stdout.write(f"updated user {email}")
 
-        UserCompanyAccess.objects.filter(user=user, is_default=True).exclude(
-            company=found[default_code]
-        ).update(is_default=False)
-        for code, company in found.items():
-            UserCompanyAccess.objects.update_or_create(
-                user=user, company=company, defaults={"is_default": code == default_code}
-            )
+        give_companies(user, found.values(), found[default_code])
         self.stdout.write(f"access: {', '.join(sorted(found))} (default {default_code})")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from fortunex.platform.documents.domain.rules import MAX_FILES_PER_REQUEST
@@ -30,6 +31,13 @@ class VersionRefSerializer(serializers.Serializer):
     document_title = serializers.CharField(source="document.title")
 
 
+def _readable_ref(version: DocumentVersion | None, context: dict[str, Any]) -> dict[str, Any] | None:
+    """Another document's version, or nothing when the person may not see that document."""
+    if version is None or version.document_id not in context.get("readable", ()):
+        return None
+    return dict(VersionRefSerializer(version).data)
+
+
 class VersionSerializer(serializers.ModelSerializer):
     scan_status = serializers.CharField(source="file.scan_status")
     scan_detail = serializers.CharField(source="file.scan_detail")
@@ -38,7 +46,7 @@ class VersionSerializer(serializers.ModelSerializer):
     sheet_count = serializers.IntegerField(source="file.sheet_count", allow_null=True)
     ocr_pages = serializers.IntegerField(source="file.ocr_pages")
     read_notes = serializers.ListField(source="file.read_notes", child=serializers.CharField())
-    possible_duplicate_of = VersionRefSerializer(allow_null=True)
+    possible_duplicate_of = serializers.SerializerMethodField()
     uploaded_by_id = serializers.UUIDField(source="created_by_id", allow_null=True)
     parent_id = serializers.UUIDField(allow_null=True)
     classification = serializers.JSONField()
@@ -74,6 +82,10 @@ class VersionSerializer(serializers.ModelSerializer):
             "processed_at",
         )
 
+    @extend_schema_field(VersionRefSerializer(allow_null=True))
+    def get_possible_duplicate_of(self, version: DocumentVersion) -> dict[str, Any] | None:
+        return _readable_ref(version.possible_duplicate_of, self.context)
+
 
 class CurrentVersionSerializer(serializers.ModelSerializer):
     scan_status = serializers.CharField(source="file.scan_status")
@@ -92,11 +104,17 @@ class CurrentVersionSerializer(serializers.ModelSerializer):
         )
 
 
+class TeamNameSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
 class DocumentSerializer(serializers.ModelSerializer):
     doc_type = serializers.CharField(source="doc_type.code", allow_null=True, default=None)
     doc_type_name = serializers.CharField(source="doc_type.name", allow_null=True, default=None)
     current_version = CurrentVersionSerializer(allow_null=True)
     references = serializers.ListField(child=serializers.CharField())
+    business_team = serializers.SerializerMethodField()
     created_by_id = serializers.UUIDField(allow_null=True)
 
     class Meta:
@@ -115,6 +133,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             "version_count",
             "current_version",
             "references",
+            "business_team",
             "ai_generated",
             "ai_confidence",
             "ai_reviewed_by",
@@ -124,22 +143,37 @@ class DocumentSerializer(serializers.ModelSerializer):
             "row_version",
         )
 
+    @extend_schema_field(TeamNameSerializer(allow_null=True))
+    def get_business_team(self, document: Document) -> dict[str, str] | None:
+        team = document.business_team
+        return {"id": str(team.pk), "name": team.name} if team else None
+
 
 class DocumentDetailSerializer(DocumentSerializer):
     versions = serializers.SerializerMethodField()
+    allowed_actions = serializers.SerializerMethodField()
 
     class Meta(DocumentSerializer.Meta):
-        fields = (*DocumentSerializer.Meta.fields, "versions")
+        fields = (*DocumentSerializer.Meta.fields, "versions", "allowed_actions")
 
+    @extend_schema_field(VersionSerializer(many=True))
     def get_versions(self, document: Document) -> list[dict[str, Any]]:
         versions = self.context["versions"]
-        return list(VersionSerializer(versions, many=True).data)
+        return list(VersionSerializer(versions, many=True, context=self.context).data)
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_allowed_actions(self, document: Document) -> list[str]:
+        """``change`` (title, type, version, archive) and ``set_team``."""
+        return list(self.context["allowed_actions"])
 
 
 class DocumentUpdateSerializer(serializers.Serializer):
     row_version = serializers.IntegerField(min_value=1)
     title = serializers.CharField(required=False, max_length=200, allow_blank=False)
     doc_type = serializers.CharField(required=False, max_length=40)
+    business_team_id = serializers.UUIDField(
+        required=False, allow_null=True, help_text="Give the document to a team; null takes the team away"
+    )
 
 
 class RowVersionSerializer(serializers.Serializer):
@@ -157,6 +191,11 @@ class UploadSerializer(serializers.Serializer):
     doc_type = serializers.CharField(required=False, allow_blank=True, max_length=40)
     subject_type = serializers.CharField(required=False, allow_blank=True, max_length=60)
     subject_id = serializers.UUIDField(required=False, allow_null=True)
+    business_team_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="Left out: your team, when you have exactly one. Empty: no team yet.",
+    )
     comment = serializers.CharField(required=False, allow_blank=True, max_length=500)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
@@ -192,7 +231,7 @@ class IntakeVersionSerializer(serializers.ModelSerializer):
 class IntakeItemSerializer(serializers.ModelSerializer):
     parent_id = serializers.UUIDField(allow_null=True)
     version = IntakeVersionSerializer(allow_null=True)
-    duplicate_of = VersionRefSerializer(allow_null=True)
+    duplicate_of = serializers.SerializerMethodField()
 
     class Meta:
         model = IntakeItem
@@ -207,6 +246,10 @@ class IntakeItemSerializer(serializers.ModelSerializer):
             "version",
             "duplicate_of",
         )
+
+    @extend_schema_field(VersionRefSerializer(allow_null=True))
+    def get_duplicate_of(self, item: IntakeItem) -> dict[str, Any] | None:
+        return _readable_ref(item.duplicate_of, self.context)
 
 
 class IntakeBatchSerializer(serializers.ModelSerializer):
@@ -234,7 +277,7 @@ class IntakeBatchDetailSerializer(IntakeBatchSerializer):
         fields = (*IntakeBatchSerializer.Meta.fields, "items")
 
     def get_items(self, batch: IntakeBatch) -> list[dict[str, Any]]:
-        return list(IntakeItemSerializer(self.context["items"], many=True).data)
+        return list(IntakeItemSerializer(self.context["items"], many=True, context=self.context).data)
 
 
 class DownloadLinkSerializer(serializers.Serializer):

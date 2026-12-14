@@ -49,6 +49,7 @@ export const draftSummary: DraftSummary = {
   title: "Sales Order Excel PO-77 · Falabella",
   file_name: "orders.csv",
   buyer_name: "Falabella",
+  business_team: { id: "team-rani", name: "Team Rani" },
   total_quantity: 350,
   total_amount: 1650,
   currency: "USD",
@@ -87,6 +88,7 @@ function field(path: string, label: string, value: DraftField["value"], more: Pa
 export const draft: DraftDetail = {
   ...draftSummary,
   schema_name: "BUYER_ORDER",
+  can_review: true,
   payload: {
     po_number: "PO-77",
     lines: [

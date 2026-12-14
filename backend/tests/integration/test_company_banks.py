@@ -19,9 +19,9 @@ from fortunex.modules.masters.permissions import (
 )
 from fortunex.platform.audit.models import AuditLog
 from fortunex.platform.identity.models import User, UserCompanyAccess
-from fortunex.shared_kernel.application import authorization
 from fortunex.shared_kernel.application.context import RequestContext, use_context
 from fortunex.shared_kernel.domain.errors import BusinessRuleViolation, NotFound, ValidationFailed
+from tests.integration.access_support import allow
 from tests.integration.approvals_support import ctx
 
 pytestmark = pytest.mark.postgres
@@ -151,27 +151,12 @@ def test_other_companies_are_invisible(tenant, as_user, as_app_role):
 
 
 # --- API -------------------------------------------------------------------------------------------
-@pytest.fixture
-def allow(tenant):
-    """Grants the given permissions, in Fortunex Limited only."""
-    granted: set[str] = set()
-
-    class Checker:
-        def has_permission(self, context, permission, *, company_id=None):
-            return permission in granted and company_id == tenant["fx"].pk
-
-    before = authorization.get_permission_checker()
-    authorization.set_permission_checker(Checker())
-    yield granted
-    authorization.set_permission_checker(before)
-
-
-def test_api_shows_masked_numbers_and_checks_each_permission(tenant, api, allow, second):
+def test_api_shows_masked_numbers_and_checks_each_permission(tenant, api, second):
     client, other = api(tenant["user"]), api(second)
     url = "/api/v1/masters/company-banks"
     body = {**VALUES, "company_id": str(tenant["fx"].pk)}
     assert client.post(url, body, format="json").status_code == 403
-    allow.add(MANAGE_COMPANY_BANKS)
+    allow(tenant["user"], MANAGE_COMPANY_BANKS, company=tenant["fx"])
     made = client.post(url, body, format="json")
     assert made.status_code == 201, made.content
     assert "345678" not in made.content.decode()
@@ -184,7 +169,8 @@ def test_api_shows_masked_numbers_and_checks_each_permission(tenant, api, allow,
     item = f"{url}/{row['id']}"
     assert other.post(f"{item}/numbers").status_code == 403
     assert other.post(f"{item}/verify", {"row_version": 1}, format="json").status_code == 403
-    allow.update({VERIFY_COMPANY_BANKS, VIEW_BANK_NUMBERS})
+    allow(tenant["user"], VERIFY_COMPANY_BANKS, company=tenant["fx"])
+    allow(second, MANAGE_COMPANY_BANKS, VERIFY_COMPANY_BANKS, VIEW_BANK_NUMBERS, company=tenant["fx"])
     seen = other.post(f"{item}/numbers")
     assert seen.json() == {"account_no": NUMBER, "iban": ""}
     assert seen["Cache-Control"] == "no-store"

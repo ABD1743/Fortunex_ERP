@@ -32,7 +32,7 @@ from fortunex.docintel.evidence import is_empty
 from fortunex.docintel.model import line_key
 from fortunex.docintel.schemas import DERIVED_FIELDS, matches
 from fortunex.platform.ai import drafts as generator
-from fortunex.platform.ai import policies
+from fortunex.platform.ai import ownership, policies
 from fortunex.platform.ai.domain.rules import (
     MAX_REASON,
     SUBJECT_TYPE,
@@ -42,13 +42,18 @@ from fortunex.platform.ai.domain.rules import (
     check_draft_transition,
 )
 from fortunex.platform.ai.models import Draft, ExtractionField
+from fortunex.platform.ai.permissions import REVIEW_PERMISSIONS, VIEW_DRAFTS
 from fortunex.platform.ai.targets import target_for
+from fortunex.platform.approvals import selectors as approval_selectors
 from fortunex.platform.approvals import services as approvals
 from fortunex.platform.approvals.domain.rules import RequestStatus
 from fortunex.platform.approvals.registry import register_subject_handler
 from fortunex.platform.audit import writer as audit
+from fortunex.platform.documents.events import DocumentTeamChanged
+from fortunex.platform.documents.visibility import register_document_reader
 from fortunex.platform.rules.engine import Outcome
 from fortunex.shared_kernel.application.context import RequestContext, current_context
+from fortunex.shared_kernel.application.events import subscribe
 from fortunex.shared_kernel.domain.errors import (
     AccessDenied,
     AuthenticationRequired,
@@ -57,6 +62,7 @@ from fortunex.shared_kernel.domain.errors import (
     NotFound,
     ValidationFailed,
 )
+from fortunex.shared_kernel.infrastructure.scoping import in_scope, scope_filter
 
 if TYPE_CHECKING:
     from fortunex.platform.approvals.models import ApprovalRequest
@@ -114,11 +120,34 @@ def _ctx() -> RequestContext:
     return ctx
 
 
+def _to_decide(ctx: RequestContext) -> QuerySet[Draft]:
+    """Drafts the person decides or decided on: they may always open what they approve."""
+    if ctx.user_id is None:
+        return Draft.objects.none()
+    return Draft.objects.filter(
+        company_id__in=ctx.company_ids,
+        pk__in=approval_selectors.subjects_of_approver(ctx.user_id, SUBJECT_TYPE),
+    )
+
+
+def visible_drafts(ctx: RequestContext) -> QuerySet[Draft]:
+    return Draft.objects.filter(
+        scope_filter(Draft, VIEW_DRAFTS, ctx) | Q(pk__in=_to_decide(ctx).values("pk")),
+        company_id__in=ctx.company_ids,
+    )
+
+
+def can_review(draft: Draft) -> bool:
+    """Judged in the draft's own company and team, whatever company is selected on screen."""
+    permission = REVIEW_PERMISSIONS.get(draft.doc_type)
+    return permission is not None and in_scope(draft, permission, _ctx())
+
+
 def drafts(
     *, status: str = "", doc_type: str = "", band: str = "", q: str = "", document_id: UUID | None = None
 ) -> QuerySet[Draft]:
     ctx = _ctx()
-    rows = Draft.objects.filter(company_id__in=ctx.company_ids)
+    rows = visible_drafts(ctx)
     if ctx.active_company_id:
         rows = rows.filter(company_id=ctx.active_company_id)
     if status:
@@ -132,19 +161,23 @@ def drafts(
     if q.strip():
         text = q.strip()[:100]
         rows = rows.filter(Q(reference__icontains=text) | Q(title__icontains=text))
-    return rows.select_related("version", "submitted_by", "reviewed_by").order_by("-created_at")
+    return rows.select_related("version", "business_team", "submitted_by", "reviewed_by").order_by(
+        "-created_at"
+    )
+
+
+def _load(draft_id: UUID) -> Draft:
+    """The draft after a change the person was allowed to make. Not judged again: correcting the
+    buyer can hand the draft to the team that serves the right one."""
+    return Draft.objects.select_related(
+        "version", "run", "run__document", "run__version", "business_team", "submitted_by", "reviewed_by"
+    ).get(pk=draft_id)
 
 
 def get_draft(draft_id: UUID) -> Draft:
-    ctx = _ctx()
-    draft = (
-        Draft.objects.select_related("version", "run", "submitted_by", "reviewed_by")
-        .filter(pk=draft_id)
-        .first()
-    )
-    if draft is None or not ctx.can_access_company(draft.company_id):
+    if not visible_drafts(_ctx()).filter(pk=draft_id).exists():
         raise NotFound("Draft not found.")
-    return draft
+    return _load(draft_id)
 
 
 def fields_of(draft: Draft) -> QuerySet[ExtractionField]:
@@ -154,8 +187,10 @@ def fields_of(draft: Draft) -> QuerySet[ExtractionField]:
 def _locked(draft_id: UUID, row_version: int) -> Draft:
     ctx = _ctx()
     draft = Draft.objects.select_for_update().filter(pk=draft_id).first()
-    if draft is None or not ctx.can_access_company(draft.company_id):
+    if draft is None or not visible_drafts(ctx).filter(pk=draft_id).exists():
         raise NotFound("Draft not found.")
+    if not can_review(draft):
+        raise AccessDenied()
     if draft.row_version != row_version:
         raise ConcurrencyConflict()
     return draft
@@ -324,6 +359,11 @@ def _assess(
     )
 
 
+def _apply(draft: Draft, a: generator.Assessment) -> None:
+    generator.apply(draft, a)
+    ownership.settle(draft, group_id=draft.company.group_id)
+
+
 def recheck(draft_id: UUID, row_version: int) -> Draft:
     """Judge the draft again as it is: master data, rules and other drafts may have changed."""
     with transaction.atomic():
@@ -332,8 +372,9 @@ def recheck(draft_id: UUID, row_version: int) -> Draft:
             raise DraftNotReviewable()
         a = _assess(draft, draft.payload, generator.previous_fields(draft))
         was = {"band": draft.band, "blocking": draft.blocking}
-        generator.apply(draft, a)
+        _apply(draft, a)
         draft.save()
+        ownership.settle_document(draft.document_id)
         generator.write_fields(draft, a.fields, replace=True)
         audit.record(
             action="AI_DRAFT_RECHECKED",
@@ -342,7 +383,7 @@ def recheck(draft_id: UUID, row_version: int) -> Draft:
             changes={k: [v, getattr(draft, k)] for k, v in was.items()},
             company_id=draft.company_id,
         )
-    return get_draft(draft_id)
+    return _load(draft_id)
 
 
 def correct(draft_id: UUID, row_version: int, changes: list[Change]) -> Draft:
@@ -369,10 +410,11 @@ def correct(draft_id: UUID, row_version: int, changes: list[Change]) -> Draft:
         for row in a.fields:
             if row.path in set_paths:
                 row.corrected, row.corrected_by_id, row.corrected_at = True, ctx.user_id, now
-        generator.apply(draft, a)
+        _apply(draft, a)
         draft.correction_count += len(touched - confirmed)
         draft.reviewed_by_id, draft.reviewed_at = ctx.user_id, now
         draft.save()
+        ownership.settle_document(draft.document_id)
         generator.write_fields(draft, a.fields, replace=True)
         audit.record(
             action="AI_DRAFT_CORRECTED",
@@ -387,7 +429,7 @@ def correct(draft_id: UUID, row_version: int, changes: list[Change]) -> Draft:
             | ({"confirmed": {p: before[p] for p in sorted(confirmed)}} if confirmed else {}),
             company_id=draft.company_id,
         )
-    return get_draft(draft_id)
+    return _load(draft_id)
 
 
 # --- submit and reject -------------------------------------------------------------------------------
@@ -410,7 +452,7 @@ def submit(draft_id: UUID, row_version: int) -> Draft:
                 "Something changed since this draft was checked. Check it again.",
                 details={"draft": errors[:20]},
             )
-        generator.apply(draft, a)
+        _apply(draft, a)
         generator.write_fields(draft, a.fields, replace=True)
         check_draft_transition(DraftStatus(draft.status), DraftStatus.PENDING_APPROVAL)
         request = approvals.submit(
@@ -427,6 +469,8 @@ def submit(draft_id: UUID, row_version: int) -> Draft:
                     "ai_band": draft.band,
                     "ai_confidence": int(draft.confidence),
                     "ai_engine": draft.engine,
+                    # names the team whose Business Head approves
+                    **({"business_team_id": str(draft.business_team_id)} if draft.business_team_id else {}),
                 },
             )
         )
@@ -451,7 +495,7 @@ def submit(draft_id: UUID, row_version: int) -> Draft:
             changes={"approval_request": str(request.pk), "target": target.subject_type},
             company_id=draft.company_id,
         )
-    return get_draft(draft_id)
+    return _load(draft_id)
 
 
 def reject(draft_id: UUID, row_version: int, reason: str) -> Draft:
@@ -474,7 +518,7 @@ def reject(draft_id: UUID, row_version: int, reason: str) -> Draft:
             changes={"reason": text},
             company_id=draft.company_id,
         )
-    return get_draft(draft_id)
+    return _load(draft_id)
 
 
 # --- approval outcome: ERP save --------------------------------------------------------------------
@@ -528,3 +572,5 @@ _handler = DraftApprovalHandler()
 
 def install() -> None:
     register_subject_handler(SUBJECT_TYPE, _handler)
+    register_document_reader("ai.draft", lambda ctx: _to_decide(ctx).values("document_id"))
+    subscribe(DocumentTeamChanged, ownership.on_team_changed)

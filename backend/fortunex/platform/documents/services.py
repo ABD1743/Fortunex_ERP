@@ -1,11 +1,13 @@
 """Document services for people: find, review, re-type, archive, download (guide §4–§5).
 
 Reads go through row-level security, so a user only ever sees documents of companies they may
-access. Downloads and text are only served for files scanned CLEAN.
+access, and through ``visibility``, so only those of their teams and customers. A change is checked
+in the document's own company. Downloads and text are only served for files scanned CLEAN.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -16,6 +18,7 @@ from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
+from fortunex.platform.documents import visibility
 from fortunex.platform.documents.domain.rules import (
     MAX_NAME,
     DocumentStatus,
@@ -24,19 +27,22 @@ from fortunex.platform.documents.domain.rules import (
     VersionStatus,
     clean_name,
 )
-from fortunex.platform.documents.events import DocumentTypeConfirmed
+from fortunex.platform.documents.events import DocumentTeamChanged, DocumentTypeConfirmed
 from fortunex.platform.documents.models import (
     Document,
     DocumentJob,
     DocumentType,
     DocumentVersion,
     IntakeBatch,
+    IntakeItem,
 )
 from fortunex.platform.documents.permissions import MANAGE
 from fortunex.platform.documents.pipeline import load_text, retry_version
-from fortunex.shared_kernel.application import authorization
+from fortunex.platform.documents.subjects import can_view_subject
+from fortunex.shared_kernel.application.authorization import has_permission, record_scope
 from fortunex.shared_kernel.application.context import RequestContext, current_context
 from fortunex.shared_kernel.application.events import publish
+from fortunex.shared_kernel.application.teams import team_directory
 from fortunex.shared_kernel.domain.errors import (
     AccessDenied,
     AuthenticationRequired,
@@ -45,6 +51,7 @@ from fortunex.shared_kernel.domain.errors import (
     NotFound,
     ValidationFailed,
 )
+from fortunex.shared_kernel.infrastructure.scoping import scoped
 
 LINK_SALT = "fortunex.documents.download"
 LINK_TTL = timedelta(minutes=5)
@@ -58,16 +65,17 @@ def _ctx() -> RequestContext:
     return ctx
 
 
-def _scope[M: (Document, DocumentVersion, IntakeBatch, DocumentJob)](model: type[M]) -> QuerySet[M]:
-    """Rows of the companies the user may access. Row-level security enforces the same in the
-    database; filtering here too keeps the service correct under any database role."""
-    return model.objects.filter(company_id__in=_ctx().company_ids)
+def _require_manage(ctx: RequestContext) -> None:
+    if not has_permission(ctx, MANAGE, company_id=ctx.active_company_id):
+        raise AccessDenied()
 
 
-def can_manage(ctx: RequestContext) -> bool:
-    return authorization.get_permission_checker().has_permission(
-        ctx, MANAGE, company_id=ctx.active_company_id
-    )
+def _locked(document_id: UUID) -> Document:
+    """The document, locked, for a person who may see it; "not found" for everyone else."""
+    document = Document.objects.select_for_update().filter(pk=document_id).first()
+    if document is None or not visibility.can_see(_ctx(), document):
+        raise NotFound()
+    return document
 
 
 # --- types -----------------------------------------------------------------------------------------
@@ -77,11 +85,14 @@ def document_types() -> QuerySet[DocumentType]:
 
 # --- documents -------------------------------------------------------------------------------------
 def documents(
-    *, doc_type: str = "", status: str = "", search: str = "", needs_review: bool = False
+    *, doc_type: str = "", status: str = "", search: str = "", needs_review: bool = False, team: str = ""
 ) -> QuerySet[Document]:
-    """Documents of the active company (all visible companies when none is active)."""
+    """The documents the person may see in the active company (in all companies when none is
+    active). ``team`` is a team id, or NONE for documents that have no team yet."""
     ctx = _ctx()
-    rows = _scope(Document).select_related("doc_type", "current_version", "current_version__file")
+    rows = visibility.visible_documents(ctx).select_related(
+        "doc_type", "business_team", "current_version", "current_version__file"
+    )
     if ctx.active_company_id is not None:
         rows = rows.filter(company_id=ctx.active_company_id)
     rows = rows.filter(status=status or DocumentStatus.ACTIVE)
@@ -89,6 +100,10 @@ def documents(
         rows = rows.filter(doc_type__isnull=True)
     elif doc_type:
         rows = rows.filter(doc_type__code=doc_type)
+    if team == "NONE":
+        rows = rows.filter(business_team__isnull=True)
+    elif team:
+        rows = rows.filter(business_team_id=UUID(team))
     if needs_review:
         rows = rows.filter(current_version__status=VersionStatus.NEEDS_REVIEW)
     text = search.strip()
@@ -109,20 +124,42 @@ def _reference_guesses(text: str) -> list[str]:
 
 
 def documents_for(subject_type: str, subject_id: UUID) -> QuerySet[Document]:
+    """The documents of a record: all of them for a person who may see the record, otherwise only
+    those they may see anyway."""
+    ctx = _ctx()
+    rows = visibility.visible_documents(ctx)
+    if can_view_subject(subject_type, subject_id):
+        rows = Document.objects.filter(company_id__in=ctx.company_ids)
     return (
-        _scope(Document)
-        .filter(subject_type=subject_type, subject_id=subject_id, status=DocumentStatus.ACTIVE)
-        .select_related("doc_type", "current_version")
+        rows.filter(subject_type=subject_type, subject_id=subject_id, status=DocumentStatus.ACTIVE)
+        .select_related("doc_type", "business_team", "current_version", "current_version__file")
         .order_by("-created_at")
     )
 
 
+def _load(document_id: UUID) -> Document | None:
+    return (
+        Document.objects.select_related("doc_type", "business_team", "current_version")
+        .filter(pk=document_id)
+        .first()
+    )
+
+
 def get_document(document_id: UUID) -> Document:
-    _ctx()
-    document = _scope(Document).select_related("doc_type", "current_version").filter(pk=document_id).first()
-    if document is None:
+    document = _load(document_id)
+    if document is None or not visibility.can_see(_ctx(), document):
         raise NotFound()
     return document
+
+
+def allowed_actions(document: Document) -> list[str]:
+    """What the person may do with the document now; the server checks again on every change."""
+    ctx = _ctx()
+    if document.status != DocumentStatus.ACTIVE:
+        return []
+    if visibility.can_change(ctx, document):
+        return ["change", "set_team"]
+    return ["set_team"] if visibility.can_claim(ctx, document) else []
 
 
 def versions_of(document: Document) -> QuerySet[DocumentVersion]:
@@ -134,14 +171,37 @@ class DocumentChange:
     row_version: int
     title: str | None = None
     doc_type: str | None = None  # code; confirming the current type marks the review done
+    set_team: bool = False
+    business_team_id: UUID | None = None  # with ``set_team``; None takes the team away
+
+
+def _set_team(ctx: RequestContext, document: Document, team_id: UUID | None) -> DocumentTeamChanged | None:
+    """Moving a document needs the right to work for the old team (checked before) and the new."""
+    old = document.business_team_id
+    if team_id == old:
+        return None
+    company_id = document.company_id
+    if team_id is None:
+        if not visibility.works_for_everyone(ctx, company_id):
+            raise AccessDenied("Give the document to another team, or ask a Commercial Head.")
+    elif ctx.group_id is None or team_directory().find(team_id, group_id=ctx.group_id) is None:
+        raise ValidationFailed(details={"business_team_id": ["Choose an active team."]})
+    elif not visibility.may_give_to(ctx, company_id, team_id):
+        raise AccessDenied("You can only give documents to a team you work for.")
+    document.business_team_id = team_id
+    return DocumentTeamChanged(
+        company_id=company_id, document_id=document.pk, old_team_id=old, new_team_id=team_id
+    )
 
 
 def update_document(document_id: UUID, change: DocumentChange) -> Document:
     ctx = _ctx()
     with transaction.atomic():
-        document = _scope(Document).select_for_update().filter(pk=document_id).first()
-        if document is None:
-            raise NotFound()
+        document = _locked(document_id)
+        if not visibility.can_change(ctx, document):
+            only_team = change.title is None and change.doc_type is None and change.set_team
+            if not (only_team and visibility.can_claim(ctx, document)):
+                raise AccessDenied()
         if document.row_version != change.row_version:
             raise ConcurrencyConflict()
         if document.status != DocumentStatus.ACTIVE:
@@ -170,8 +230,13 @@ def update_document(document_id: UUID, change: DocumentChange) -> Document:
                 current.status = VersionStatus.READY
                 current.status_reason = f"Type confirmed as {new_type.name}."
                 current.save(update_fields=["status", "status_reason"])
+        moved = _set_team(ctx, document, change.business_team_id) if change.set_team else None
+        if moved is not None:
+            fields.append("business_team")
         if fields:
             document.save(update_fields=fields)
+        if moved is not None:
+            publish(moved)
         if change.doc_type is not None and document.current_version_id is not None:
             publish(
                 DocumentTypeConfirmed(
@@ -181,7 +246,11 @@ def update_document(document_id: UUID, change: DocumentChange) -> Document:
                     doc_type=document.doc_type.code if document.doc_type else "",
                 )
             )
-    return get_document(document_id)
+    # Not judged again: who gives a document to another team may no longer see it afterwards.
+    changed = _load(document_id)
+    if changed is None:
+        raise NotFound()
+    return changed
 
 
 def apply_ai_type(document_id: UUID, code: str, confidence: Decimal) -> bool:
@@ -212,11 +281,11 @@ def apply_ai_type(document_id: UUID, code: str, confidence: Decimal) -> bool:
 
 
 def archive_document(document_id: UUID, row_version: int) -> Document:
-    _ctx()
+    ctx = _ctx()
     with transaction.atomic():
-        document = _scope(Document).select_for_update().filter(pk=document_id).first()
-        if document is None:
-            raise NotFound()
+        document = _locked(document_id)
+        if not visibility.can_change(ctx, document):
+            raise AccessDenied()
         if document.row_version != row_version:
             raise ConcurrencyConflict()
         if document.status == DocumentStatus.ARCHIVED:
@@ -228,9 +297,9 @@ def archive_document(document_id: UUID, row_version: int) -> Document:
 
 # --- versions: download, text, retry ---------------------------------------------------------------
 def get_version(version_id: UUID) -> DocumentVersion:
-    _ctx()
-    version = _scope(DocumentVersion).select_related("file", "document").filter(pk=version_id).first()
-    if version is None:
+    ctx = _ctx()
+    version = DocumentVersion.objects.select_related("file", "document").filter(pk=version_id).first()
+    if version is None or not visibility.can_see(ctx, version.document):
         raise NotFound()
     return version
 
@@ -314,53 +383,80 @@ def retry(version_id: UUID) -> DocumentVersion:
     ctx = _ctx()
     with transaction.atomic():
         version = (
-            _scope(DocumentVersion)
-            .select_for_update()
+            DocumentVersion.objects.select_for_update()
             .select_related("document")
             .filter(pk=version_id)
             .first()
         )
-        if version is None:
+        if version is None or not visibility.can_see(ctx, version.document):
             raise NotFound()
-        if version.created_by_id != ctx.user_id and not can_manage(ctx):
+        if version.created_by_id != ctx.user_id and not visibility.can_manage(ctx, version.document):
             raise AccessDenied()
         retry_version(version)
     return get_version(version_id)
 
 
 # --- intake history and queue ----------------------------------------------------------------------
+def _managed(ctx: RequestContext) -> Q:
+    """Batches of other people: every one for a person who manages all documents of the company,
+    and for a team those that brought a document of the team."""
+    everything = [c for c in ctx.company_ids if record_scope(ctx, MANAGE, company_id=c).everything]
+    ours = scoped(Document.objects.all(), MANAGE, ctx)
+    brought = IntakeItem.objects.filter(version__document__in=ours).values("batch_id")
+    return Q(company_id__in=everything) | Q(pk__in=brought)
+
+
 def batches(*, everyone: bool = False) -> QuerySet[IntakeBatch]:
     ctx = _ctx()
-    rows = _scope(IntakeBatch)
+    rows = IntakeBatch.objects.filter(company_id__in=ctx.company_ids)
     if ctx.active_company_id is not None:
         rows = rows.filter(company_id=ctx.active_company_id)
+    mine = Q(created_by_id=ctx.user_id)
     if everyone:
-        if not can_manage(ctx):
-            raise AccessDenied()
+        _require_manage(ctx)
+        rows = rows.filter(mine | _managed(ctx))
     else:
-        rows = rows.filter(created_by_id=ctx.user_id)
+        rows = rows.filter(mine)
     return rows.order_by("-received_at", "-id")
 
 
 def get_batch(batch_id: UUID) -> IntakeBatch:
     ctx = _ctx()
-    batch = _scope(IntakeBatch).filter(pk=batch_id).first()
-    if batch is None or (batch.created_by_id != ctx.user_id and not can_manage(ctx)):
+    batch = (
+        IntakeBatch.objects.filter(
+            Q(created_by_id=ctx.user_id) | _managed(ctx), company_id__in=ctx.company_ids
+        )
+        .filter(pk=batch_id)
+        .first()
+    )
+    if batch is None:
         raise NotFound()
     return batch
 
 
-def batch_items(batch: IntakeBatch):
-    return batch.items.select_related(
+def batch_items(batch: IntakeBatch) -> QuerySet[IntakeItem]:
+    """The files of a batch: all of one's own batch; of another person's batch, without the right
+    to manage every document, only those of the own teams."""
+    ctx = _ctx()
+    items = IntakeItem.objects.filter(batch=batch)
+    own = batch.created_by_id == ctx.user_id
+    if not own and not record_scope(ctx, MANAGE, company_id=batch.company_id).everything:
+        items = items.filter(version__document__in=scoped(Document.objects.all(), MANAGE, ctx))
+    return items.select_related(
         "version", "version__document", "duplicate_of", "duplicate_of__document"
     ).order_by("created_at", "id")
 
 
+def readable_documents(ids: Iterable[UUID]) -> set[UUID]:
+    """Which of these documents the person may see: a duplicate of another team's document is
+    reported without saying which document it is."""
+    return visibility.visible_among(_ctx(), ids)
+
+
 def queue(status: str = "") -> QuerySet[DocumentJob]:
     ctx = _ctx()
-    if not can_manage(ctx):
-        raise AccessDenied()
-    rows = _scope(DocumentJob).select_related("version", "version__document")
+    _require_manage(ctx)
+    rows = scoped(DocumentJob.objects.all(), MANAGE, ctx).select_related("version", "version__document")
     if ctx.active_company_id is not None:
         rows = rows.filter(company_id=ctx.active_company_id)
     if status:

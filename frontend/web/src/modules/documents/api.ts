@@ -34,6 +34,8 @@ export interface DocumentFilters {
   docType: string;
   search: string;
   needsReview: boolean;
+  /** A team id, or NONE for documents without a team. */
+  team: string;
   status: "ACTIVE" | "ARCHIVED";
 }
 
@@ -51,6 +53,7 @@ export function useDocuments(filters: DocumentFilters, page: number) {
   const params = new URLSearchParams({ page: String(page), status: filters.status });
   if (filters.docType) params.set("doc_type", filters.docType);
   if (filters.search.trim()) params.set("search", filters.search.trim());
+  if (filters.team) params.set("team", filters.team);
   if (filters.needsReview) params.set("needs_review", "true");
   return useQuery({
     queryKey: documentKeys.list(filters, page),
@@ -114,6 +117,8 @@ export function useQueue(status: string, page: number) {
 export interface UploadInput {
   files: File[];
   docType: string;
+  /** Empty: no team yet. */
+  team: string;
   comment: string;
   onProgress?: (fraction: number) => void;
   signal?: AbortSignal;
@@ -123,10 +128,11 @@ export function useUpload() {
   const api = useApi();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ files, docType, comment, onProgress, signal }: UploadInput) => {
+    mutationFn: ({ files, docType, team, comment, onProgress, signal }: UploadInput) => {
       const form = new FormData();
       for (const file of files) form.append("files", file, file.name);
       if (docType) form.append("doc_type", docType);
+      form.append("business_team_id", team);
       if (comment.trim()) form.append("comment", comment.trim());
       return api.upload<IntakeBatchDetail>(`${BASE}/intake`, form, { onProgress, signal });
     },
@@ -155,7 +161,7 @@ export function useUpdateDocument(id: string) {
   const api = useApi();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (change: { row_version: number; title?: string; doc_type?: string }) =>
+    mutationFn: (change: { row_version: number; title?: string; doc_type?: string; business_team_id?: string | null }) =>
       api.send<DocumentDetail>("PATCH", `${BASE}/${encodeURIComponent(id)}`, change),
     onSuccess: (document) => {
       client.setQueryData(documentKeys.detail(id), document);

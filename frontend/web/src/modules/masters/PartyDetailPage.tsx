@@ -23,6 +23,7 @@ import { type ReactNode, useState } from "react";
 import { Link as RouterLink, useParams } from "react-router";
 
 import { ProblemAlert } from "@/shared/components/ProblemAlert";
+import { useAccess } from "@/shared/hooks/access";
 
 import { useParties, useParty, usePartyAction } from "./api";
 import { FormProblem } from "./components/FormProblem";
@@ -52,11 +53,13 @@ export function PartyDetailPage() {
   const [statusTarget, setStatusTarget] = useState<StatusTarget | null>(null);
   const [merging, setMerging] = useState(false);
   const submit = usePartyAction(partyId, "submit");
+  const { can } = useAccess();
+  const mayEdit = can("masters.edit_parties");
 
   if (query.isLoading) return <Skeleton variant="rounded" height={320} />;
   if (!query.data) return <ProblemAlert error={query.error} />;
   const party = query.data;
-  const editable = EDITABLE.includes(party.status);
+  const editable = mayEdit && EDITABLE.includes(party.status);
   const primaryKind = PARTY_KINDS.find((k) => party.roles.includes(k.role)) ?? PARTY_KINDS[0]!;
 
   return (
@@ -95,7 +98,7 @@ export function PartyDetailPage() {
           </Box>
           <Stack direction="row" spacing={1} alignItems="flex-start" flexWrap="wrap">
             {editable && <Button onClick={() => setEditing(true)}>Change</Button>}
-            {party.status === "DRAFT" && (
+            {mayEdit && party.status === "DRAFT" && (
               <Button
                 variant="contained"
                 disabled={submit.isPending}
@@ -104,18 +107,18 @@ export function PartyDetailPage() {
                 Submit for approval
               </Button>
             )}
-            {party.status === "ACTIVE" && <Button onClick={() => setStatusTarget("ON_HOLD")}>Put on hold</Button>}
-            {(party.status === "ACTIVE" || party.status === "ON_HOLD") && (
+            {mayEdit && party.status === "ACTIVE" && <Button onClick={() => setStatusTarget("ON_HOLD")}>Put on hold</Button>}
+            {mayEdit && (party.status === "ACTIVE" || party.status === "ON_HOLD") && (
               <Button color="error" onClick={() => setStatusTarget("BLOCKED")}>
                 Block
               </Button>
             )}
-            {(party.status === "ON_HOLD" || party.status === "BLOCKED") && (
+            {mayEdit && (party.status === "ON_HOLD" || party.status === "BLOCKED") && (
               <Button variant="contained" onClick={() => setStatusTarget("ACTIVE")}>
                 Reactivate
               </Button>
             )}
-            {MERGEABLE.includes(party.status) && <Button onClick={() => setMerging(true)}>Merge into…</Button>}
+            {can("masters.merge_parties") && MERGEABLE.includes(party.status) && <Button onClick={() => setMerging(true)}>Merge into…</Button>}
           </Stack>
         </Stack>
         <Box sx={{ mt: 2 }}>

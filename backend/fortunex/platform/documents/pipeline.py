@@ -444,7 +444,8 @@ def _classify(job: DocumentJob) -> None:
         if duplicate is not None:
             status = VersionStatus.NEEDS_REVIEW
             shared = ", ".join(duplicate_keys(found.doc_type, found.references))[:120]  # type: ignore[arg-type]
-            reasons.append(f"Possible duplicate of '{duplicate.document.title}' (same {shared}).")
+            # Not of which document: it may belong to a team the reader does not work for.
+            reasons.append(f"Possible duplicate of a document already received (same {shared}).")
         _set_version(
             version,
             status,
@@ -520,6 +521,8 @@ def _unpack(job: DocumentJob) -> None:
                 subject=intake.Subject(version.document.subject_type, version.document.subject_id)
                 if version.document.subject_id
                 else None,
+                business_team_id=version.document.business_team_id,
+                customer_party_id=version.document.customer_party_id,
                 parent_version=version,
                 parent_item=parent_item,
             )

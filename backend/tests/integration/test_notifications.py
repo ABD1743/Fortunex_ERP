@@ -25,9 +25,9 @@ from fortunex.platform.notifications.channels.base import (
 from fortunex.platform.notifications.domain.rules import MAX_ATTEMPTS, Category
 from fortunex.platform.notifications.models import Notification, NotificationDelivery
 from fortunex.platform.notifications.types import NotificationType, register_type, unregister_type
-from fortunex.shared_kernel.application import authorization
 from fortunex.shared_kernel.application.context import RequestContext, use_context
 from fortunex.shared_kernel.domain.errors import NotFound
+from tests.integration.access_support import allow
 from tests.integration.approvals_support import ctx, decide, submit
 
 pytestmark = pytest.mark.postgres
@@ -391,13 +391,5 @@ def test_api_preferences(tenant, people, costing_policy, api):
 def test_api_delivery_log_needs_permission(tenant, people, api, monkeypatch):
     client = api(people["bh"])
     assert client.get("/api/v1/notifications/deliveries").status_code == 403
-
-    class AllowDeliveries:
-        def has_permission(self, ctx, permission, *, company_id=None):
-            return permission == "notifications.view_deliveries"
-
-    authorization.set_permission_checker(AllowDeliveries())
-    try:
-        assert client.get("/api/v1/notifications/deliveries?status=PENDING").status_code == 200
-    finally:
-        authorization.set_permission_checker(authorization.DenyAllChecker())
+    allow(people["bh"], "notifications.view_deliveries")
+    assert client.get("/api/v1/notifications/deliveries?status=PENDING").status_code == 200

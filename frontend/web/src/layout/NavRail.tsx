@@ -2,7 +2,8 @@ import { Drawer, List, ListItemButton, ListItemIcon, ListItemText, ListSubheader
 import { NavLink } from "react-router";
 
 import { tokens } from "@/design-system/theme";
-import { navItems } from "@/modules/registry";
+import { visibleNavItems } from "@/modules/registry";
+import { useAccess } from "@/shared/hooks/access";
 
 const TOP = tokens.appBarHeight + 2; // the app bar and its yellow line
 
@@ -15,6 +16,8 @@ interface Props {
 
 export function NavRail({ expanded, overlay, onClose }: Props) {
   const width = expanded ? tokens.navWidth : tokens.navWidthCollapsed;
+  const { can } = useAccess();
+  const navItems = visibleNavItems(can);
   const groups = [...new Set(navItems.map((i) => i.group))];
 
   return (

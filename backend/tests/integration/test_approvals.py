@@ -16,7 +16,6 @@ from fortunex.platform.approvals.models import ApprovalAction, ApprovalRequest, 
 from fortunex.platform.approvals.policies import PolicySpec, StepSpec, create_policy
 from fortunex.platform.approvals.ports import reset_approver_directory_cache
 from fortunex.platform.tenancy.models import BusinessHoliday
-from fortunex.shared_kernel.application import authorization
 from fortunex.shared_kernel.application.context import RequestContext, use_context
 from fortunex.shared_kernel.domain.errors import (
     AccessDenied,
@@ -24,6 +23,7 @@ from fortunex.shared_kernel.domain.errors import (
     InvalidStateTransition,
     ValidationFailed,
 )
+from tests.integration.access_support import allow
 from tests.integration.approvals_support import SUBJECT, ctx, decide, submit, user_step
 
 pytestmark = pytest.mark.postgres
@@ -441,27 +441,18 @@ def test_policies_are_readable_but_writes_need_permission(tenant, people, costin
         ],
     }
     assert client.post("/api/v1/approvals/policies", payload, format="json").status_code == 403
+    allow(people["maker"], "approvals.manage_policies")
+    created = client.post("/api/v1/approvals/policies", payload, format="json")
+    assert created.status_code == 201, created.content
+    assert created.json()["steps"][0]["approver_user_id"] == str(people["bh"].pk)
 
-    class AllowAll:
-        def has_permission(self, ctx, permission, *, company_id=None):
-            return True
-
-    previous = authorization.get_permission_checker()
-    authorization.set_permission_checker(AllowAll())
-    try:
-        created = client.post("/api/v1/approvals/policies", payload, format="json")
-        assert created.status_code == 201, created.content
-        assert created.json()["steps"][0]["approver_user_id"] == str(people["bh"].pk)
-
-        bad = client.post(
-            "/api/v1/approvals/policies",
-            {**payload, "code": "RMPO2", "steps": [{**payload["steps"][0], "step_no": 2}]},
-            format="json",
-        )
-        assert bad.status_code == 400
-        assert "steps" in bad.json()["errors"]
-    finally:
-        authorization.set_permission_checker(previous)
+    bad = client.post(
+        "/api/v1/approvals/policies",
+        {**payload, "code": "RMPO2", "steps": [{**payload["steps"][0], "step_no": 2}]},
+        format="json",
+    )
+    assert bad.status_code == 400
+    assert "steps" in bad.json()["errors"]
 
 
 def test_holiday_calendar_api(tenant, people, dhaka, api):

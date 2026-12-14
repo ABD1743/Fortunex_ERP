@@ -17,7 +17,8 @@ Open http://localhost:5173 and choose a person. Stop with Ctrl+C. `-Reset` first
 | Part | In the demo | In production |
 |---|---|---|
 | Sign-in | Choose a demo person. `backend/localdemo` signs a token with a key made on this PC; the API checks it with its normal validator | Microsoft Entra ID |
-| Permissions and approval roles | Fixed per demo person (`localdemo/people.py`) | Role & Data Scope module (its step 5) |
+| Roles and teams | Real ones, given to the demo people (`localdemo/people.py`) | Given by an administrator |
+| Approvers | Found by the demo person's role (`localdemo/access.py`) | Role & Data Scope module (its step 3) |
 | Database | `fortunex_demo`, separate from the development database. The API signs in as `fx_demo_app`, which cannot bypass row-level security | `fx_app`, with the same limits |
 | Documents | A local folder, no malware scan, no OCR | Azure Blob, Defender, Document Intelligence |
 | Workers | Run all the time, started again when they stop | Container Apps jobs, every minute |
@@ -25,12 +26,13 @@ Open http://localhost:5173 and choose a person. Stop with Ctrl+C. `-Reset` first
 
 | Person | Can |
 |---|---|
-| Demo Merchandiser | upload, review and correct drafts, create buyers |
-| Demo Business Head | the same, and approve orders (`BUSINESS_HEAD`, `MERCH_MANAGER`) |
-| Demo Commercial Head | manage documents, approve new buyers (`COMMERCIAL_HEAD`) |
+| Demo Merchandiser | Team Rani: upload, review and correct drafts, create buyers |
+| Demo Sweater Merchandiser | the same for Team Amit; sees nothing of Team Rani |
+| Demo Business Head | Team Rani's documents and drafts, take documents without a team, approve orders |
+| Demo Commercial Head | see and manage the documents of every team, approve new buyers (`COMMERCIAL_HEAD`) |
 | Demo Management | see all approvals, AI settings and business rules, verify bank accounts, all five companies |
 | Demo Accounts Head | currencies and bank accounts, all five companies |
-| Demo IT Administrator | everything |
+| Demo IT Administrator | approval policies, calendar, notification log. No documents, drafts or prices |
 | Demo Dubai Merchandiser | the Dubai company only, to show that companies are separate |
 
 ## A demonstration
@@ -41,7 +43,7 @@ Open http://localhost:5173 and choose a person. Stop with Ctrl+C. `-Reset` first
 4. **Commercial Head**: approve the buyer. The merchandiser could not have approved it.
 5. **Merchandiser**: *Check again*. The order is no longer blocked.
 6. Upload the same file again: it is recognised as a duplicate.
-7. **Dubai Merchandiser**: sees none of this.
+7. **Sweater Merchandiser** (Team Amit) and **Dubai Merchandiser**: see none of this. As **Commercial Head**, open a document and give it to Team Amit: now the sweater merchandiser sees it.
 
 **It ends there.** "Send for approval" stays off, because no ERP module saves Sale Orders yet; the screen says so. The ERP Agent's sample orders have ship dates in 2026 that have passed, so each shows a warning and a red band. Use orders with future dates, or turn the rule `ORD-SHIP-PAST` off in *AI automation* as Management.
 

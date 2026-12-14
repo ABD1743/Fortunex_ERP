@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import Any
 from uuid import UUID
 
 
@@ -36,14 +37,24 @@ class RequestContext:
 _current: ContextVar[RequestContext | None] = ContextVar("fortunex_request_context", default=None)
 
 
+#: Values worked out once per context (the person's roles and teams). Never outlives the context.
+_memo: ContextVar[dict[Any, Any] | None] = ContextVar("fortunex_request_memo", default=None)
+
+
 def current_context() -> RequestContext | None:
     return _current.get()
 
 
+def context_memo() -> dict[Any, Any] | None:
+    """Scratch space of the running request or job; None outside of one."""
+    return _memo.get()
+
+
 @contextmanager
 def use_context(ctx: RequestContext) -> Iterator[RequestContext]:
-    token = _current.set(ctx)
+    token, memo = _current.set(ctx), _memo.set({})
     try:
         yield ctx
     finally:
+        _memo.reset(memo)
         _current.reset(token)

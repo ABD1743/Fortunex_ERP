@@ -25,6 +25,7 @@ import { useRef, useState } from "react";
 import { Link as RouterLink } from "react-router";
 
 import { ProblemAlert } from "@/shared/components/ProblemAlert";
+import { useTeamChoices } from "@/shared/hooks/access";
 
 import { useDocumentTypes, useIntakeBatch, useIntakeHistory, useUpload } from "./api";
 import { DropZone } from "./components/DropZone";
@@ -43,6 +44,9 @@ export function UploadCenterPage() {
   const upload = useUpload();
   const [picked, setPicked] = useState<Picked[]>([]);
   const [docType, setDocType] = useState("");
+  const { mine, choices } = useTeamChoices();
+  const [chosenTeam, setTeam] = useState<string | null>(null);
+  const team = chosenTeam ?? (mine.length === 1 ? mine[0]!.id : "");
   const [comment, setComment] = useState("");
   const [progress, setProgress] = useState(0);
   const [batchId, setBatchId] = useState<string | null>(null);
@@ -68,6 +72,7 @@ export function UploadCenterPage() {
       {
         files: sendable.map((p) => p.file),
         docType,
+        team,
         comment,
         onProgress: setProgress,
         signal: abort.current.signal,
@@ -119,7 +124,7 @@ export function UploadCenterPage() {
               Together the files are larger than {formatBytes(MAX_UPLOAD_BYTES)}. Upload them in smaller groups.
             </Alert>
           )}
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+          <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
             <TextField
               select
               label="Document type"
@@ -131,6 +136,21 @@ export function UploadCenterPage() {
               <MenuItem value="">Detect automatically</MenuItem>
               {(types.data ?? []).map((t) => (
                 <MenuItem key={t.code} value={t.code}>
+                  {t.name}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              select
+              label="Team"
+              value={choices.some((t) => t.id === team) ? team : ""}
+              onChange={(event) => setTeam(event.target.value)}
+              sx={{ minWidth: 200 }}
+              helperText={team ? "This team will see the files" : "Found from the buyer, when one team serves it"}
+            >
+              <MenuItem value="">Not chosen</MenuItem>
+              {choices.map((t) => (
+                <MenuItem key={t.id} value={t.id}>
                   {t.name}
                 </MenuItem>
               ))}

@@ -22,6 +22,7 @@ import { useEffect, useState } from "react";
 import { Link as RouterLink, useNavigate, useSearchParams } from "react-router";
 
 import { ProblemAlert } from "@/shared/components/ProblemAlert";
+import { useAccess } from "@/shared/hooks/access";
 
 import { type PartyFilters, useParties } from "./api";
 import { PartyStatusChip } from "./components/PartyStatusChip";
@@ -38,6 +39,7 @@ export function PartyListPage({ kind }: { kind: PartyKind }) {
   const navigate = useNavigate();
   const [search, setSearch] = useState(params.get("search") ?? "");
   const [page, setPage] = useState(1);
+  const { can } = useAccess();
   const [creating, setCreating] = useState(false);
   const filters: PartyFilters = {
     role: kind.role,
@@ -68,9 +70,11 @@ export function PartyListPage({ kind }: { kind: PartyKind }) {
     <Stack spacing={2}>
       <Stack direction="row" alignItems="center" justifyContent="space-between">
         <Typography variant="h1">{kind.title}</Typography>
-        <Button variant="contained" startIcon={<AddOutlined />} onClick={() => setCreating(true)}>
-          New {kind.singular}
-        </Button>
+        {can("masters.edit_parties") && (
+          <Button variant="contained" startIcon={<AddOutlined />} onClick={() => setCreating(true)}>
+            New {kind.singular}
+          </Button>
+        )}
       </Stack>
       <Paper sx={{ p: 2 }}>
         <Stack direction={{ xs: "column", md: "row" }} spacing={2}>

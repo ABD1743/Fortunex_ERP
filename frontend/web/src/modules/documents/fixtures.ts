@@ -53,6 +53,7 @@ export const summary: DocumentSummary = {
   type_source: "RULES",
   type_confidence: "90.00",
   status: "ACTIVE",
+  business_team: { id: "team-rani", name: "Team Rani" },
   subject_type: "",
   subject_id: null,
   version_count: 1,
@@ -76,7 +77,7 @@ export const summary: DocumentSummary = {
   row_version: 2,
 };
 
-export const detail: DocumentDetail = { ...summary, versions: [version] };
+export const detail: DocumentDetail = { ...summary, versions: [version], allowed_actions: ["change", "set_team"] };
 
 export const needsReview: DocumentDetail = {
   ...summary,
@@ -85,7 +86,8 @@ export const needsReview: DocumentDetail = {
   type_source: "",
   type_confidence: null,
   current_version: { ...summary.current_version!, status: "NEEDS_REVIEW" },
-  versions: [{ ...version, status: "NEEDS_REVIEW", classification: { doc_type: null, candidates: [] } }],
+  allowed_actions: ["change", "set_team"],
+  versions: [{ ...version, status: "NEEDS_REVIEW", status_reason: "", classification: { doc_type: null, candidates: [] } }],
 };
 
 export const batch: IntakeBatchDetail = {

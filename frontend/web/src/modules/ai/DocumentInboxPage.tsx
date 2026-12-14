@@ -25,6 +25,7 @@ import { useState } from "react";
 import { Link as RouterLink, useSearchParams } from "react-router";
 
 import { ProblemAlert } from "@/shared/components/ProblemAlert";
+import { useAccess } from "@/shared/hooks/access";
 
 import { type DraftFilters, useDrafts, useRequestExtraction, useRuns } from "./api";
 import { AiStatusBanner } from "./components/AiStatusBanner";
@@ -49,6 +50,7 @@ type ViewKey = (typeof VIEWS)[number]["key"];
  */
 export function DocumentInboxPage() {
   const [params, setParams] = useSearchParams();
+  const { can } = useAccess();
   const view = (VIEWS.find((v) => v.key === params.get("view"))?.key ?? "review") as ViewKey;
 
   return (
@@ -60,11 +62,13 @@ export function DocumentInboxPage() {
             Drafts read from buyer documents. Check each one, correct it and send it for approval.
           </Typography>
         </Box>
-        <Box>
-          <Button variant="contained" startIcon={<UploadFileOutlined />} component={RouterLink} to="/documents/upload">
-            Upload documents
-          </Button>
-        </Box>
+        {can("documents.upload") && (
+          <Box>
+            <Button variant="contained" startIcon={<UploadFileOutlined />} component={RouterLink} to="/documents/upload">
+              Upload documents
+            </Button>
+          </Box>
+        )}
       </Stack>
       <AiStatusBanner />
       <Tabs
@@ -141,6 +145,7 @@ function DraftsTable({ status }: { status: string }) {
                   <TableRow>
                     <TableCell>Draft</TableCell>
                     <TableCell>Buyer</TableCell>
+                    <TableCell>Team</TableCell>
                     <TableCell>Type</TableCell>
                     <TableCell align="right">Quantity</TableCell>
                     <TableCell align="right">Amount</TableCell>
@@ -162,6 +167,7 @@ function DraftsTable({ status }: { status: string }) {
                         </Typography>
                       </TableCell>
                       <TableCell>{draft.buyer_name || "—"}</TableCell>
+                      <TableCell>{draft.business_team?.name ?? "No team yet"}</TableCell>
                       <TableCell>{docTypeLabel(draft.doc_type)}</TableCell>
                       <TableCell align="right">{formatNumber(draft.total_quantity)}</TableCell>
                       <TableCell align="right">{formatMoney(draft.total_amount, draft.currency)}</TableCell>
@@ -213,6 +219,7 @@ function RunsTable() {
   const [page, setPage] = useState(1);
   const query = useRuns(status, page);
   const readAgain = useRequestExtraction();
+  const { can } = useAccess();
 
   return (
     <Stack spacing={2}>
@@ -275,7 +282,7 @@ function RunsTable() {
                       <TableCell sx={{ maxWidth: 380 }}>{run.error_message || "—"}</TableCell>
                       <TableCell>{formatDateTime(run.started_at ?? run.created_at)}</TableCell>
                       <TableCell align="right">
-                        {run.status !== "QUEUED" && run.status !== "RUNNING" && (
+                        {can("ai.run_extraction") && run.status !== "QUEUED" && run.status !== "RUNNING" && (
                           <Button
                             size="small"
                             aria-label={`Read ${run.file_name} again`}

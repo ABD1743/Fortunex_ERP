@@ -1,14 +1,22 @@
-import { Box, ButtonBase, Paper, Skeleton, Stack, Typography } from "@mui/material";
+import { Alert, Box, ButtonBase, Paper, Skeleton, Stack, Typography } from "@mui/material";
 import { Link } from "react-router";
 
 import { tokens } from "@/design-system/theme";
-import { navItems } from "@/modules/registry";
+import { visibleNavItems } from "@/modules/registry";
 import { ProblemAlert } from "@/shared/components/ProblemAlert";
+import { useAccess } from "@/shared/hooks/access";
 import { useCompany } from "@/shared/hooks/companyContext";
+
+const ATTENTION = {
+  no_company: "Your account has no company access yet. Ask the ERP administrator.",
+  no_role: "You have no role yet, so most of the ERP is closed to you. Ask the ERP administrator.",
+  no_team: "You are not in a business team yet, so you see no team documents or orders. Ask the ERP administrator.",
+};
 
 export function HomePage() {
   const { me, isLoading, error, activeCompany, companies } = useCompany();
-  const items = navItems.filter((i) => i.path !== "/");
+  const { can } = useAccess();
+  const items = visibleNavItems(can).filter((i) => i.path !== "/");
   const groups = [...new Set(items.map((i) => i.group))];
 
   return (
@@ -25,9 +33,11 @@ export function HomePage() {
         )}
       </Paper>
       <ProblemAlert error={error} />
-      {me && companies.length === 0 && (
-        <ProblemAlert error={new Error("Your account has no company access yet. Ask the ERP administrator.")} />
-      )}
+      {me?.needs_attention.map((reason) => (
+        <Alert key={reason} severity="warning">
+          {ATTENTION[reason]}
+        </Alert>
+      ))}
       {groups.map((group) => (
         <Box component="section" key={group} aria-label={group}>
           <Typography variant="h3" component="h2" sx={{ mb: 1 }}>

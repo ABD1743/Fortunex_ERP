@@ -39,9 +39,9 @@ from fortunex.platform.documents.scanning.base import ScanUnavailable, ScanVerdi
 from fortunex.platform.documents.seed import seed_document_types
 from fortunex.platform.documents.storage.base import get_store, reset_store_cache
 from fortunex.platform.notifications.models import Notification
-from fortunex.shared_kernel.application import authorization
 from fortunex.shared_kernel.application.context import RequestContext, use_context
 from fortunex.shared_kernel.domain.errors import AccessDenied, ValidationFailed
+from tests.integration.access_support import OFFICE, allow
 from tests.integration.approvals_support import ctx
 
 pytestmark = pytest.mark.postgres
@@ -118,7 +118,9 @@ def only_version(batch: IntakeBatch) -> DocumentVersion:
 
 
 @pytest.fixture
-def store(tmp_path: Path) -> Iterator[Path]:
+def store(tenant, tmp_path: Path) -> Iterator[Path]:
+    """A document store, and a person who may use it."""
+    allow(tenant["user"], *OFFICE)
     root = tmp_path / "store"
     reset_store_cache()
     with override_settings(
@@ -465,19 +467,11 @@ def test_api_refuses_oversized_uploads_before_reading_them(tenant, store, types,
 def test_api_queue_needs_permission(tenant, store, types, api):
     client = api(tenant["user"])
     assert client.get("/api/v1/documents/queue").status_code == 403
-
-    class AllowManage:
-        def has_permission(self, ctx, permission, *, company_id=None):
-            return permission == "documents.manage"
-
-    authorization.set_permission_checker(AllowManage())
-    try:
-        upload(tenant, ("a.csv", b"Style,Qty\nFX,1\n"))
-        reply = client.get("/api/v1/documents/queue?status=PENDING")
-        assert reply.status_code == 200
-        assert reply.json()["count"] == 1
-    finally:
-        authorization.set_permission_checker(authorization.DenyAllChecker())
+    allow(tenant["user"], "documents.manage")
+    upload(tenant, ("a.csv", b"Style,Qty\nFX,1\n"))
+    reply = client.get("/api/v1/documents/queue?status=PENDING")
+    assert reply.status_code == 200
+    assert reply.json()["count"] == 1
 
 
 def test_api_cannot_see_another_companys_document(tenant, store, types, api):

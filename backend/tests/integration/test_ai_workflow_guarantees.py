@@ -29,6 +29,7 @@ from fortunex.platform.documents.models import Document, DocumentJob
 from fortunex.platform.identity.models import User, UserCompanyAccess
 from fortunex.shared_kernel.application.context import use_context
 from fortunex.shared_kernel.domain.errors import ConcurrencyConflict, NotFound, ValidationFailed
+from tests.integration.access_support import DRAFTS, allow
 from tests.integration.approvals_support import ctx, decide
 from tests.integration.test_ai_platform import (
     ORDER_CSV,
@@ -221,6 +222,7 @@ def test_a_missing_price_stays_missing(tenant, store, types, masters_data, targe
 
 # --- review against today's data -------------------------------------------------------------------
 def test_recheck_sees_a_buyer_created_after_the_document_was_read(tenant, store, types):
+    allow(tenant["user"], *DRAFTS)
     Currency.objects.filter(code="USD").update(is_active=True)
     draft = read_order(tenant, "orders.csv", ORDER_CSV)
     assert draft.blocking

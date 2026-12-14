@@ -38,6 +38,16 @@ class DocumentVersionBlocked(DocumentVersionEvent):
 
 
 @dataclass(frozen=True, kw_only=True)
+class DocumentTeamChanged(DomainEvent):
+    """A person gave the document to a team, or to another one. What was read from it follows."""
+
+    company_id: UUID
+    document_id: UUID
+    old_team_id: UUID | None
+    new_team_id: UUID | None
+
+
+@dataclass(frozen=True, kw_only=True)
 class DocumentTypeConfirmed(DomainEvent):
     """A person chose or confirmed the type of a document (its current version can be read now).
     AI Platform Core queues extraction for it."""

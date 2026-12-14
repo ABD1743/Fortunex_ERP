@@ -39,6 +39,7 @@ from fortunex.shared_kernel.infrastructure.models import (
     GroupScopedModel,
     schema_table,
 )
+from fortunex.shared_kernel.infrastructure.scoping import ScopeColumns
 
 DOC_TYPE_SQL = r"^[A-Z][A-Z0-9_]{1,39}$"
 PROMPT_KEY_SQL = r"^[a-z][a-z0-9_]*(\.[A-Za-z0-9_]+)+$"
@@ -164,6 +165,7 @@ class PromptVersion(GroupScopedModel):
 
 class ExtractionRun(CompanyScopedModel):
     audit_enabled = False
+    scope_columns = ScopeColumns().through("document")
 
     document = models.ForeignKey(
         "documents.Document", on_delete=models.PROTECT, related_name="+", db_column="document_id"
@@ -272,6 +274,21 @@ class Draft(CompanyScopedModel):
     saved_ref = models.CharField(max_length=60, blank=True, default="")
     saved_path = models.CharField(max_length=300, blank=True, default="")
     status_reason = models.CharField(max_length=500, blank=True, default="")
+    business_team = models.ForeignKey(
+        "access.BusinessTeam",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_column="business_team_id",
+        help_text="Empty = no team yet",
+    )
+    customer_party_id = models.UUIDField(
+        null=True, blank=True, help_text="core.party, when the buyer is matched exactly; FK added by masters"
+    )
+
+    #: AI creates drafts, so the person behind one is who uploaded the document.
+    scope_columns = ScopeColumns(owners=("document__created_by_id",))
 
     class Meta:
         db_table = schema_table("ai", "draft")
@@ -317,6 +334,12 @@ class Draft(CompanyScopedModel):
             models.Index(fields=["document", "status"], name="ai_draft_document_ix"),
             models.Index(fields=["company", "doc_type", "reference"], name="ai_draft_reference_ix"),
             models.Index(fields=["company", "dedupe_key"], name="ai_draft_dedupe_ix"),
+            models.Index(fields=["company", "business_team", "-created_at"], name="ai_draft_team_ix"),
+            models.Index(
+                fields=["customer_party_id"],
+                name="ai_draft_customer_ix",
+                condition=Q(customer_party_id__isnull=False),
+            ),
         ]
 
     def __str__(self) -> str:

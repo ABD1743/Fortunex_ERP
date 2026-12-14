@@ -16,6 +16,7 @@ import tempfile
 import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import BinaryIO
 from uuid import UUID
@@ -24,6 +25,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import F
 
+from fortunex.platform.documents import visibility
 from fortunex.platform.documents.domain.rules import (
     MAX_FILES_PER_REQUEST,
     FileKind,
@@ -50,13 +52,17 @@ from fortunex.platform.documents.models import (
     IntakeItem,
     StoredFile,
 )
+from fortunex.platform.documents.permissions import UPLOAD
 from fortunex.platform.documents.storage.base import content_key, get_store
 from fortunex.platform.documents.subjects import get_subject
+from fortunex.shared_kernel.application.authorization import has_permission
 from fortunex.shared_kernel.application.context import RequestContext
+from fortunex.shared_kernel.application.teams import team_directory
 from fortunex.shared_kernel.domain.errors import AccessDenied, ValidationFailed
 
 logger = logging.getLogger(__name__)
 
+ALREADY_RECEIVED = "This file was already received."
 CHUNK = 1024 * 1024
 SNIFF_BYTES = 8192
 
@@ -98,6 +104,8 @@ class Target:
     doc_type: DocumentType | None = None
     subject: Subject | None = None
     comment: str = ""
+    business_team_id: UUID | None = None  # None = no team yet
+    customer_party_id: UUID | None = None
     document: Document | None = None  # a new version of this document
     parent_version: DocumentVersion | None = None
     parent_item: IntakeItem | None = None
@@ -204,6 +212,8 @@ def _create_version(
         document = Document(
             company_id=target.company_id,
             title=_title(name),
+            business_team_id=target.business_team_id,
+            customer_party_id=target.customer_party_id,
             created_by_id=target.actor_id,
             updated_by_id=target.actor_id,
         )
@@ -266,9 +276,7 @@ def receive(batch: IntakeBatch, incoming: Incoming, target: Target) -> IntakeIte
             earlier = _first_version_with(target.company_id, spooled.sha256)
             if earlier is not None:
                 item.outcome, item.duplicate_of = Outcome.DUPLICATE, earlier
-                item.reason = (
-                    f"Already received as '{earlier.document.title}' (version {earlier.version_no})."
-                )
+                item.reason = ALREADY_RECEIVED  # not as what: it may belong to another team
                 item.save()
                 return item
         stored = _stored_file(target, spooled, kind, name)
@@ -306,7 +314,29 @@ def _upload_target(ctx: RequestContext, source: Source) -> Target:
         raise ValidationFailed(
             "Choose the company the documents belong to.", code="document_company_required"
         )
+    if not has_permission(ctx, UPLOAD, company_id=company_id):
+        raise AccessDenied()
     return Target(company_id=company_id, group_id=ctx.group_id, source=source, actor_id=ctx.user_id)
+
+
+class SuggestedTeam(Enum):
+    """The team of an upload that names none: the person's team, when they have exactly one."""
+
+    OWN = "own"
+
+
+def _team_for(ctx: RequestContext, company_id: UUID, wanted: UUID | SuggestedTeam | None) -> UUID | None:
+    if wanted is SuggestedTeam.OWN:
+        mine = team_directory().teams_of(ctx)
+        only = mine[0].id if len(mine) == 1 else None
+        return only if only and visibility.may_give_to(ctx, company_id, only) else None
+    if not isinstance(wanted, UUID):
+        return None
+    if ctx.group_id is None or team_directory().find(wanted, group_id=ctx.group_id) is None:
+        raise ValidationFailed(details={"business_team_id": ["Choose an active team."]})
+    if not visibility.may_give_to(ctx, company_id, wanted):
+        raise ValidationFailed(details={"business_team_id": ["You can only choose a team you work for."]})
+    return wanted
 
 
 def _doc_type(code: str | None) -> DocumentType | None:
@@ -325,6 +355,7 @@ def receive_upload(
     doc_type: str | None = None,
     subject: Subject | None = None,
     comment: str = "",
+    team: UUID | SuggestedTeam | None = SuggestedTeam.OWN,
     source: Source = Source.UPLOAD,
 ) -> IntakeBatch:
     """Receive files uploaded by the current user into the active company (one batch)."""
@@ -334,6 +365,7 @@ def receive_upload(
         raise ValidationFailed(details={"files": [f"At most {MAX_FILES_PER_REQUEST} files at a time."]})
     target = _upload_target(ctx, source)
     target.doc_type = _doc_type(doc_type)
+    target.business_team_id = _team_for(ctx, target.company_id, team)
     target.comment = comment.strip()[:500]
     if subject is not None:
         if not get_subject(subject.type).can_attach(subject.id):
@@ -354,6 +386,8 @@ def receive_new_version(
         raise ValidationFailed(
             "Switch to the document's company to add a version.", code="document_company_mismatch"
         )
+    if not visibility.can_change(ctx, document):
+        raise AccessDenied()
     target.document, target.comment = document, comment.strip()[:500]
     batch = IntakeBatch.objects.create(company_id=target.company_id, source=Source.UPLOAD)
     item = receive(batch, incoming, target)

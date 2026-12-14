@@ -44,6 +44,7 @@ from fortunex.shared_kernel.infrastructure.models import (
     GroupScopedModel,
     schema_table,
 )
+from fortunex.shared_kernel.infrastructure.scoping import ScopeColumns
 
 
 def _choices(enum: type) -> list[tuple[str, str]]:
@@ -194,6 +195,20 @@ class Document(CompanyScopedModel, AIProvenanceMixin):
     )
     version_count = models.PositiveIntegerField(default=0)
     references = models.JSONField(default=list, blank=True, help_text="KIND:VALUE of the current version")
+    business_team = models.ForeignKey(
+        "access.BusinessTeam",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_column="business_team_id",
+        help_text="Empty = no team yet",
+    )
+    customer_party_id = models.UUIDField(
+        null=True, blank=True, help_text="core.party, once the buyer is known; FK added by masters"
+    )
+
+    scope_columns = ScopeColumns()
 
     class Meta:
         db_table = schema_table("core", "document")
@@ -222,6 +237,12 @@ class Document(CompanyScopedModel, AIProvenanceMixin):
         indexes = [
             models.Index(fields=["company", "status", "-created_at"], name="document_list_ix"),
             models.Index(fields=["company", "doc_type", "status"], name="document_type_ix"),
+            models.Index(fields=["company", "business_team", "-created_at"], name="document_team_ix"),
+            models.Index(
+                fields=["customer_party_id"],
+                name="document_customer_ix",
+                condition=Q(customer_party_id__isnull=False),
+            ),
             models.Index(fields=["subject_type", "subject_id"], name="document_subject_ix"),
             models.Index(fields=["company"], condition=Q(ai_generated=True), name="document_ai_ix"),
             GinIndex(fields=["references"], name="document_references_gin"),
@@ -232,6 +253,8 @@ class Document(CompanyScopedModel, AIProvenanceMixin):
 
 
 class DocumentVersion(CompanyScopedModel):
+    scope_columns = Document.scope_columns.through("document")
+
     document = models.ForeignKey(Document, on_delete=models.PROTECT, related_name="versions")
     version_no = models.PositiveIntegerField()
     file = models.ForeignKey(StoredFile, on_delete=models.PROTECT, related_name="versions")
@@ -320,6 +343,7 @@ class IntakeItem(CompanyScopedModel):
 
 class DocumentJob(CompanyScopedModel):
     audit_enabled = False
+    scope_columns = Document.scope_columns.through("version__document")
 
     version = models.ForeignKey(DocumentVersion, on_delete=models.CASCADE, related_name="jobs")
     stage = models.CharField(max_length=10, choices=STAGE_CHOICES)

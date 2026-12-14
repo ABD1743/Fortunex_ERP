@@ -27,6 +27,7 @@ import { useEffect, useState } from "react";
 import { Link as RouterLink } from "react-router";
 
 import { ProblemAlert } from "@/shared/components/ProblemAlert";
+import { useAccess } from "@/shared/hooks/access";
 
 import { type SeasonFilters, type SeasonInput, useParties, useSaveSeason, useSeasons } from "./api";
 import { FormProblem } from "./components/FormProblem";
@@ -44,6 +45,7 @@ export function SeasonsPage() {
   const [debounced, setDebounced] = useState("");
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<Season | "new" | null>(null);
+  const mayEdit = useAccess().can("masters.edit_seasons");
   const filters: SeasonFilters = { year, search: debounced };
   const query = useSeasons(filters, page);
 
@@ -59,9 +61,11 @@ export function SeasonsPage() {
     <Stack spacing={2}>
       <Stack direction="row" alignItems="center" justifyContent="space-between">
         <Typography variant="h1">Seasons</Typography>
-        <Button variant="contained" startIcon={<AddOutlined />} onClick={() => setEditing("new")}>
-          New season
-        </Button>
+        {mayEdit && (
+          <Button variant="contained" startIcon={<AddOutlined />} onClick={() => setEditing("new")}>
+            New season
+          </Button>
+        )}
       </Stack>
       <Paper sx={{ p: 2 }}>
         <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
@@ -111,9 +115,13 @@ export function SeasonsPage() {
                   {query.data.results.map((s) => (
                     <TableRow key={s.id} hover>
                       <TableCell>
-                        <Link component="button" fontWeight={600} underline="hover" onClick={() => setEditing(s)}>
-                          {s.code}
-                        </Link>
+                        {mayEdit ? (
+                          <Link component="button" fontWeight={600} underline="hover" onClick={() => setEditing(s)}>
+                            {s.code}
+                          </Link>
+                        ) : (
+                          <b>{s.code}</b>
+                        )}
                       </TableCell>
                       <TableCell>{s.name}</TableCell>
                       <TableCell>{humanize(s.season_type)}</TableCell>

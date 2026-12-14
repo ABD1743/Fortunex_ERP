@@ -136,12 +136,15 @@ class IntakeView(generics.ListAPIView):
             doc_type=values.get("doc_type") or None,
             subject=subject,
             comment=values.get("comment", ""),
+            team=values.get("business_team_id", intake.SuggestedTeam.OWN),
         )
         return Response(_batch_detail(batch), status=status.HTTP_201_CREATED)
 
 
 def _batch_detail(batch: IntakeBatch) -> dict[str, Any]:
-    return dict(IntakeBatchDetailSerializer(batch, context={"items": services.batch_items(batch)}).data)
+    items = list(services.batch_items(batch))
+    readable = services.readable_documents(i.duplicate_of.document_id for i in items if i.duplicate_of)
+    return dict(IntakeBatchDetailSerializer(batch, context={"items": items, "readable": readable}).data)
 
 
 class IntakeDetailView(APIView):
@@ -160,6 +163,7 @@ class IntakeDetailView(APIView):
             "search", OpenApiTypes.STR, description="Title, file name or reference (PO, invoice …)"
         ),
         OpenApiParameter("needs_review", OpenApiTypes.BOOL),
+        OpenApiParameter("team", OpenApiTypes.STR, description="Team id, or NONE for no team yet"),
         OpenApiParameter("subject_type", OpenApiTypes.STR),
         OpenApiParameter("subject_id", OpenApiTypes.UUID),
     ],
@@ -177,17 +181,29 @@ class DocumentListView(generics.ListAPIView):
                 return services.documents_for(subject_type, UUID(subject_id))
             except ValueError as exc:
                 raise ValidationFailed(details={"subject_id": ["Must be a UUID."]}) from exc
+        team = params.get("team", "").upper()
+        try:
+            team = team if team in ("", "NONE") else str(UUID(team))
+        except ValueError as exc:
+            raise ValidationFailed(details={"team": ["Must be a team id or NONE."]}) from exc
         return services.documents(
             doc_type=params.get("doc_type", "").upper()[:40],
             status=_choice(self.request, "status", {s.value for s in DocumentStatus}),
             search=params.get("search", "")[:100],
             needs_review=_flag(self.request, "needs_review"),
+            team=team,
         )
 
 
 def _document_detail(document: Document) -> dict[str, Any]:
-    versions = services.versions_of(document)
-    return dict(DocumentDetailSerializer(document, context={"versions": versions}).data)
+    versions = list(services.versions_of(document))
+    others = (v.possible_duplicate_of.document_id for v in versions if v.possible_duplicate_of)
+    context = {
+        "versions": versions,
+        "readable": services.readable_documents(others),
+        "allowed_actions": services.allowed_actions(document),
+    }
+    return dict(DocumentDetailSerializer(document, context=context).data)
 
 
 class DocumentDetailView(APIView):
@@ -201,7 +217,11 @@ class DocumentDetailView(APIView):
         data.is_valid(raise_exception=True)
         values = data.validated_data
         change = services.DocumentChange(
-            row_version=values["row_version"], title=values.get("title"), doc_type=values.get("doc_type")
+            row_version=values["row_version"],
+            title=values.get("title"),
+            doc_type=values.get("doc_type"),
+            set_team="business_team_id" in values,
+            business_team_id=values.get("business_team_id"),
         )
         return Response(_document_detail(services.update_document(pk, change)))
 
@@ -231,7 +251,9 @@ class DocumentNewVersionView(APIView):
         item = intake.receive_new_version(
             _ctx(), document, _incoming(data.validated_data["file"]), data.validated_data.get("comment", "")
         )
-        return Response(IntakeItemSerializer(item).data, status=status.HTTP_201_CREATED)
+        duplicate = [item.duplicate_of.document_id] if item.duplicate_of else []
+        context = {"readable": services.readable_documents(duplicate)}
+        return Response(IntakeItemSerializer(item, context=context).data, status=status.HTTP_201_CREATED)
 
 
 # --- versions ------------------------------------------------------------------------------------

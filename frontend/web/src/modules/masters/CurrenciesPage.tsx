@@ -28,6 +28,7 @@ import {
 import { useState } from "react";
 
 import { ProblemAlert } from "@/shared/components/ProblemAlert";
+import { useAccess } from "@/shared/hooks/access";
 
 import { type RateInput, useAddRate, useCurrencies, useDeleteRate, useExchangeRates, useUpdateCurrency } from "./api";
 import { FormProblem } from "./components/FormProblem";
@@ -54,6 +55,7 @@ export function CurrenciesPage() {
 function CurrencyTable() {
   const query = useCurrencies(false);
   const update = useUpdateCurrency();
+  const mayEdit = useAccess().can("masters.manage_currencies");
   if (query.isLoading) return <Skeleton variant="rounded" height={240} />;
   return (
     <Stack spacing={2}>
@@ -82,7 +84,7 @@ function CurrencyTable() {
                       <Switch
                         size="small"
                         checked={c.is_active}
-                        disabled={update.isPending}
+                        disabled={!mayEdit || update.isPending}
                         slotProps={{ input: { "aria-label": `${c.code} in use` } }}
                         onChange={(_, checked) =>
                           update.mutate({ code: c.code, row_version: c.row_version, is_active: checked })
@@ -107,6 +109,7 @@ function RateTable() {
   const currencies = useCurrencies(true);
   const query = useExchangeRates(currency, page);
   const remove = useDeleteRate();
+  const mayEdit = useAccess().can("masters.manage_currencies");
   return (
     <Stack spacing={2}>
       <Stack direction="row" spacing={2} alignItems="center" justifyContent="space-between">
@@ -127,9 +130,11 @@ function RateTable() {
             </MenuItem>
           ))}
         </TextField>
-        <Button variant="contained" startIcon={<AddOutlined />} onClick={() => setAdding(true)}>
-          New rate
-        </Button>
+        {mayEdit && (
+          <Button variant="contained" startIcon={<AddOutlined />} onClick={() => setAdding(true)}>
+            New rate
+          </Button>
+        )}
       </Stack>
       <ProblemAlert error={query.error ?? remove.error} />
       {query.isLoading && <Skeleton variant="rounded" height={200} />}
@@ -165,14 +170,16 @@ function RateTable() {
                       </TableCell>
                       <TableCell>{r.source || "—"}</TableCell>
                       <TableCell align="right">
-                        <IconButton
-                          size="small"
-                          aria-label={`Delete rate ${r.from_currency}/${r.to_currency} ${r.rate_date}`}
-                          disabled={remove.isPending}
-                          onClick={() => remove.mutate(r.id)}
-                        >
-                          <DeleteOutline fontSize="small" />
-                        </IconButton>
+                        {mayEdit && (
+                          <IconButton
+                            size="small"
+                            aria-label={`Delete rate ${r.from_currency}/${r.to_currency} ${r.rate_date}`}
+                            disabled={remove.isPending}
+                            onClick={() => remove.mutate(r.id)}
+                          >
+                            <DeleteOutline fontSize="small" />
+                          </IconButton>
+                        )}
                       </TableCell>
                     </TableRow>
                   ))}

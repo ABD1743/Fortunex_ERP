@@ -1,4 +1,4 @@
-"""The demo people: who they are, where they work, what they may do (framework-free)."""
+"""The demo people: who they are, where they work, their role and team (framework-free)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 DOMAIN = "demo.fortunex.example"
-ALL = "*"
+EVERY_COMPANY = ("FX", "HL", "RG", "IG", "DTL")
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,8 +15,9 @@ class Person:
     name: str
     job_title: str
     companies: tuple[str, ...]  # company codes; the first is the default
-    permissions: frozenset[str]
-    approval_roles: frozenset[str] = frozenset()
+    role: str  # a standard role of the ERP; what it may do comes from the role, as in production
+    team: str | None = None  # code of the business team
+    team_role: str = "MERCHANT"
 
     @property
     def email(self) -> str:
@@ -29,71 +30,35 @@ class Person:
 
 
 PEOPLE = (
+    Person("merchandiser", "Demo Merchandiser", "Merchandiser, Team Rani", ("FX",), "MERCHANT", "RANI"),
     Person(
-        "merchandiser",
-        "Demo Merchandiser",
-        "Merchandiser",
+        "sweater.merchandiser",
+        "Demo Sweater Merchandiser",
+        "Merchandiser, Team Amit",
         ("FX",),
-        frozenset({"ai.review_drafts", "ai.run_extraction", "masters.edit_parties", "masters.edit_seasons"}),
+        "MERCHANT",
+        "AMIT",
     ),
     Person(
         "business.head",
         "Demo Business Head",
-        "Business Head",
+        "Business Head, Team Rani",
         ("FX",),
-        frozenset({"ai.review_drafts", "ai.run_extraction", "masters.edit_parties", "masters.edit_seasons"}),
-        frozenset({"BUSINESS_HEAD", "MERCH_MANAGER"}),
+        "BUSINESS_HEAD",
+        "RANI",
+        "HEAD",
     ),
-    Person(
-        "commercial.head",
-        "Demo Commercial Head",
-        "Commercial Head",
-        ("FX",),
-        frozenset({"documents.manage", "masters.edit_parties", "masters.merge_parties"}),
-        frozenset({"COMMERCIAL_HEAD"}),
-    ),
-    Person(
-        "management",
-        "Demo Management",
-        "Management",
-        ("FX", "HL", "RG", "IG", "DTL"),
-        frozenset(
-            {
-                "approvals.view_all",
-                "ai.manage_automation",
-                "rules.manage_settings",
-                "masters.verify_company_banks",
-                "masters.view_bank_numbers",
-            }
-        ),
-        frozenset({"MANAGEMENT"}),
-    ),
-    Person(
-        "accounts.head",
-        "Demo Accounts Head",
-        "Accounts Head",
-        ("FX", "HL", "RG", "IG", "DTL"),
-        frozenset(
-            {
-                "masters.manage_currencies",
-                "masters.manage_company_banks",
-                "masters.verify_company_banks",
-                "masters.view_bank_numbers",
-            }
-        ),
-        frozenset({"ACCOUNTS_HEAD"}),
-    ),
-    Person("it.admin", "Demo IT Administrator", "IT", ("FX", "HL", "RG", "IG", "DTL"), frozenset({ALL})),
+    Person("commercial.head", "Demo Commercial Head", "Commercial Head", ("FX",), "COMMERCIAL_HEAD"),
+    Person("management", "Demo Management", "Management", EVERY_COMPANY, "MANAGEMENT"),
+    Person("accounts.head", "Demo Accounts Head", "Accounts Head", EVERY_COMPANY, "ACCOUNTS_HEAD"),
+    Person("it.admin", "Demo IT Administrator", "System Administrator", EVERY_COMPANY, "SYSTEM_ADMIN"),
     Person(
         "dubai.merchandiser",
         "Demo Dubai Merchandiser",
         "Merchandiser, Dubai company only",
         ("IG",),
-        frozenset({"ai.review_drafts", "ai.run_extraction", "masters.edit_parties"}),
+        "MERCHANT",
+        "VANDANA",
     ),
 )
 BY_EMAIL = {p.email: p for p in PEOPLE}
-
-
-def may(person: Person | None, permission: str) -> bool:
-    return person is not None and (permission in person.permissions or ALL in person.permissions)

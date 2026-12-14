@@ -29,6 +29,8 @@ import {
   useUpdatePolicy,
   useUpdateRule,
 } from "./api";
+import { useAccess } from "@/shared/hooks/access";
+
 import { MutationProblem } from "./components/Findings";
 import { docTypeLabel, formatMoney } from "./format";
 import type { AutomationPolicy, BusinessRule, CompanySetting, Level } from "./types";
@@ -38,12 +40,15 @@ export function AutomationSettingsPage() {
   const settings = useAiSettings();
   const policies = usePolicies();
   const rules = useBusinessRules();
+  const { can } = useAccess();
+  const readOnly = !can("ai.manage_automation") && !can("rules.manage_settings");
   return (
     <Stack spacing={2}>
       <Typography variant="h1">AI automation</Typography>
       <Alert severity="info">
         AI only prepares drafts. A person reviews every draft, and nothing is saved to the ERP before it is approved.
       </Alert>
+      {readOnly && <Alert severity="warning">You can read these settings. Only Management can change them.</Alert>}
       <ProblemAlert error={settings.error ?? policies.error ?? rules.error} />
       {settings.isLoading && <Skeleton variant="rounded" height={160} />}
       {settings.data && (
@@ -61,6 +66,7 @@ export function AutomationSettingsPage() {
 function GeneralSettings({ setting }: { setting: CompanySetting }) {
   const status = useAiStatus();
   const update = useUpdateAiSettings();
+  const { can } = useAccess();
   const savedBudget = setting.monthly_budget_usd ?? "";
   const [enabled, setEnabled] = useState(setting.ai_enabled);
   const [budget, setBudget] = useState(savedBudget);
@@ -90,7 +96,7 @@ function GeneralSettings({ setting }: { setting: CompanySetting }) {
         <MutationProblem error={update.error} />
         <Button
           variant="contained"
-          disabled={!changed || !budgetValid || update.isPending}
+          disabled={!changed || !budgetValid || update.isPending || !can("ai.manage_automation")}
           onClick={() =>
             update.mutate({
               row_version: setting.row_version,
@@ -108,6 +114,8 @@ function GeneralSettings({ setting }: { setting: CompanySetting }) {
 
 function Policies({ rows }: { rows: AutomationPolicy[] }) {
   const update = useUpdatePolicy();
+  const { can } = useAccess();
+  const locked = update.isPending || !can("ai.manage_automation");
   return (
     <Paper>
       <Typography variant="h2" sx={{ p: 2, pb: 1 }}>
@@ -131,7 +139,7 @@ function Policies({ rows }: { rows: AutomationPolicy[] }) {
               <PolicyRow
                 key={`${policy.doc_type}:${policy.level}:${policy.green_threshold}:${policy.amber_threshold}`}
                 policy={policy}
-                busy={update.isPending}
+                busy={locked}
                 onSave={(next) => update.mutate({ doc_type: policy.doc_type, note: policy.note, ...next })}
               />
             ))}
@@ -214,6 +222,8 @@ function PolicyRow({
 
 function Rules({ rows }: { rows: BusinessRule[] }) {
   const update = useUpdateRule();
+  const { can } = useAccess();
+  const locked = update.isPending || !can("rules.manage_settings");
   return (
     <Paper>
       <Typography variant="h2" sx={{ p: 2, pb: 1 }}>
@@ -244,7 +254,7 @@ function Rules({ rows }: { rows: BusinessRule[] }) {
                   <RuleLimits
                     key={JSON.stringify(rule.params)}
                     rule={rule}
-                    busy={update.isPending}
+                    busy={locked}
                     onSave={(params) =>
                       update.mutate({ code: rule.code, enabled: rule.enabled, params, note: rule.note })
                     }
@@ -254,7 +264,7 @@ function Rules({ rows }: { rows: BusinessRule[] }) {
                   <Switch
                     size="small"
                     checked={rule.enabled}
-                    disabled={rule.locked || update.isPending}
+                    disabled={rule.locked || locked}
                     slotProps={{ input: { "aria-label": `${rule.code} on` } }}
                     onChange={(event) =>
                       update.mutate({

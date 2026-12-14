@@ -15,7 +15,3 @@ class LocalDemoConfig(AppConfig):
         found = guard.problems(debug=settings.DEBUG, allowed_hosts=settings.ALLOWED_HOSTS, environ=os.environ)
         if found:
             raise ImproperlyConfigured("The local demo must not run here. " + " ".join(found))
-        from fortunex.shared_kernel.application.authorization import set_permission_checker
-        from localdemo.access import DemoPermissionChecker
-
-        set_permission_checker(DemoPermissionChecker())

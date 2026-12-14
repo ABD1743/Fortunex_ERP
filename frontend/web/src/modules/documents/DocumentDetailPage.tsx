@@ -29,6 +29,8 @@ import { useState } from "react";
 import { Link as RouterLink, useParams } from "react-router";
 
 import { ProblemAlert } from "@/shared/components/ProblemAlert";
+import { useAccess, useTeamChoices } from "@/shared/hooks/access";
+import { useCompany } from "@/shared/hooks/companyContext";
 
 import {
   useArchiveDocument,
@@ -58,6 +60,10 @@ export function DocumentDetailPage() {
 function DocumentView({ document }: { document: DocumentDetail }) {
   const current = document.versions.find((v) => v.id === document.current_version?.id) ?? document.versions[0];
   const archived = document.status === "ARCHIVED";
+  const mayChange = document.allowed_actions.includes("change");
+  const { me } = useCompany();
+  const { can } = useAccess();
+  const mayRetry = can("documents.manage") || current?.uploaded_by_id === me?.id;
   const archive = useArchiveDocument(document.id);
   const download = useDownload();
   const retry = useRetryVersion(document.id);
@@ -92,12 +98,12 @@ function DocumentView({ document }: { document: DocumentDetail }) {
               Download
             </Button>
           )}
-          {!archived && (
+          {mayChange && (
             <Button variant="outlined" onClick={() => setNewVersionOpen(true)}>
               New version
             </Button>
           )}
-          {!archived && (
+          {mayChange && (
             <Button
               variant="outlined"
               color="inherit"
@@ -121,9 +127,11 @@ function DocumentView({ document }: { document: DocumentDetail }) {
         <Alert
           severity="error"
           action={
-            <Button color="inherit" startIcon={<ReplayOutlined />} disabled={retry.isPending} onClick={() => retry.mutate(current.id)}>
-              Try again
-            </Button>
+            mayRetry && (
+              <Button color="inherit" startIcon={<ReplayOutlined />} disabled={retry.isPending} onClick={() => retry.mutate(current.id)}>
+                Try again
+              </Button>
+            )
           }
         >
           {current.status_reason || "Processing failed."}
@@ -154,7 +162,8 @@ function ReviewAlert({ version }: { version: DocumentVersion }) {
           . Check it, then confirm the type below to mark it reviewed.
         </>
       ) : (
-        <>The type could not be recognised with confidence. Choose the type below.</>
+        // A duplicate in another team's documents is said in the reason, without naming it.
+        <>{version.status_reason || "The type could not be recognised with confidence. Choose the type below."}</>
       )}
     </Alert>
   );
@@ -165,7 +174,7 @@ function Properties({ document, version }: { document: DocumentDetail; version: 
   const update = useUpdateDocument(document.id);
   const [type, setType] = useState(document.doc_type ?? "");
   const [title, setTitle] = useState(document.title);
-  const archived = document.status === "ARCHIVED";
+  const mayChange = document.allowed_actions.includes("change");
   const needsReview = version?.status === "NEEDS_REVIEW";
   const candidates = version?.classification.candidates ?? [];
 
@@ -176,7 +185,7 @@ function Properties({ document, version }: { document: DocumentDetail; version: 
         <TextField
           label="Title"
           value={title}
-          disabled={archived}
+          disabled={!mayChange}
           onChange={(event) => setTitle(event.target.value)}
           onBlur={() => {
             if (title.trim() && title !== document.title) update.mutate({ row_version: document.row_version, title });
@@ -189,7 +198,7 @@ function Properties({ document, version }: { document: DocumentDetail; version: 
             fullWidth
             label="Document type"
             value={type}
-            disabled={archived}
+            disabled={!mayChange}
             onChange={(event) => setType(event.target.value)}
             helperText={
               document.type_source === "USER"
@@ -207,13 +216,18 @@ function Properties({ document, version }: { document: DocumentDetail; version: 
           </TextField>
           <Button
             variant={needsReview ? "contained" : "outlined"}
-            disabled={archived || !type || update.isPending || (type === document.doc_type && !needsReview)}
+            disabled={!mayChange || !type || update.isPending || (type === document.doc_type && !needsReview)}
             onClick={() => update.mutate({ row_version: document.row_version, doc_type: type })}
             sx={{ mt: 1 }}
           >
             {needsReview ? "Confirm" : "Save"}
           </Button>
         </Stack>
+        <TeamField
+          document={document}
+          busy={update.isPending}
+          onChange={(team) => update.mutate({ row_version: document.row_version, business_team_id: team })}
+        />
         <ProblemAlert error={update.error} />
         {candidates.length > 0 && (
           <Box>
@@ -260,6 +274,43 @@ function Properties({ document, version }: { document: DocumentDetail; version: 
         )}
       </Stack>
     </Paper>
+  );
+}
+
+/** Who works on the document. Giving it to a team shows it to that team, and moves its AI drafts along. */
+function TeamField({
+  document,
+  busy,
+  onChange,
+}: {
+  document: DocumentDetail;
+  busy: boolean;
+  onChange: (team: string | null) => void;
+}) {
+  const { mine, choices } = useTeamChoices();
+  const current = document.business_team;
+  const maySet = document.allowed_actions.includes("set_team");
+  const options = current && !choices.some((t) => t.id === current.id) ? [current, ...choices] : choices;
+  return (
+    <TextField
+      select
+      label="Team"
+      value={current?.id ?? ""}
+      disabled={!maySet || busy}
+      onChange={(event) => onChange(event.target.value || null)}
+      helperText={
+        current ? "This team sees the document" : "Seen only by the uploader and by people who work for every team"
+      }
+    >
+      <MenuItem value="" disabled={mine.length > 0}>
+        No team yet
+      </MenuItem>
+      {options.map((t) => (
+        <MenuItem key={t.id} value={t.id}>
+          {t.name}
+        </MenuItem>
+      ))}
+    </TextField>
   );
 }
 

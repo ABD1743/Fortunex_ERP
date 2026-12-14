@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import timedelta
 from functools import lru_cache
@@ -13,6 +14,7 @@ from django.utils import timezone
 from fortunex.platform.identity.infrastructure.entra import EntraIdentity, EntraTokenValidator
 from fortunex.platform.identity.models import User, UserCompanyAccess
 from fortunex.platform.tenancy.db import apply_rls_context
+from fortunex.platform.tenancy.models import Company
 from fortunex.shared_kernel.application.context import RequestContext
 from fortunex.shared_kernel.domain.errors import AccessDenied, ValidationFailed
 
@@ -70,6 +72,24 @@ def parse_company_header(raw: str | None) -> UUID | None:
         raise ValidationFailed(
             "X-Company-Id must be a UUID.", details={"X-Company-Id": ["Invalid UUID."]}
         ) from exc
+
+
+def give_companies(user: User, companies: Iterable[Company], default: Company) -> None:
+    """Let the person enter these companies, ``default`` first. Row by row, so that every change of
+    access is in the audit log. Companies they already have are kept."""
+    held = {row.company_id: row for row in UserCompanyAccess.objects.filter(user=user)}
+    for row in held.values():  # one default per person: the old one goes before the new one comes
+        if row.is_default and row.company_id != default.pk:
+            row.is_default = False
+            row.save(update_fields=["is_default"])
+    for company in companies:
+        is_default = company.pk == default.pk
+        existing = held.get(company.pk)
+        if existing is None:
+            UserCompanyAccess.objects.create(user=user, company=company, is_default=is_default)
+        elif existing.is_default != is_default:
+            existing.is_default = is_default
+            existing.save(update_fields=["is_default"])
 
 
 def build_context(user: User, base: RequestContext, requested_company: UUID | None) -> RequestContext:

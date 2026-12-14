@@ -19,6 +19,7 @@ from fortunex.platform.access.domain.rules import (
     is_lasting_administrator,
 )
 from fortunex.platform.access.domain.standard import CONFLICTS, ROLES, TEAMS
+from fortunex.platform.ai.permissions import REVIEW_PERMISSIONS
 from fortunex.platform.approvals.management.commands.seed_approval_policies import POLICIES
 from fortunex.shared_kernel.application import permissions
 from fortunex.shared_kernel.infrastructure.rls import group_rls_no_delete
@@ -116,17 +117,22 @@ def test_every_declared_permission_is_checked_and_every_check_is_declared():
             # examples in docstrings of the shared kernel aside, codes are used through constants
             assert path.parts[-3:-1] == ("shared_kernel", "application") or not literal, (path, literal)
     assert set(constants.values()) == declared
+    checks = "has_permission|record_scope|scoped|scope_filter|in_scope"
+    by_document_type = set(REVIEW_PERMISSIONS.values())  # looked up by the type of the draft
     for name, code in constants.items():
         module = code.partition(".")[0]
-        assert any(
-            re.search(rf"(?:requires_permission\({name}\b|has_permission\(.{{0,150}}?\b{name}\b)", s, re.S)
-            for s in sources
+        assert (
+            any(
+                re.search(rf"(?:requires_permission\({name}\b|(?:{checks})\(.{{0,150}}?\b{name}\b)", s, re.S)
+                for s in sources
+            )
+            or code in by_document_type
         ), f"{module}: {name} is declared but never checked"
 
 
 def test_declaring_twice_with_other_settings_is_refused():
     with pytest.raises(ValueError, match="declared twice"):
-        permissions.declare("ai.review_drafts", "Something else")
+        permissions.declare("ai.review_buyer_po", "Something else")
     with pytest.raises(ValueError, match="Invalid permission code"):
         permissions.declare("mer.order.approve", "Two dots")
 

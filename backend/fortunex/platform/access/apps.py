@@ -9,6 +9,12 @@ class AccessConfig(AppConfig):
 
     def ready(self) -> None:
         from fortunex.platform.access import notifications
+        from fortunex.platform.access.checker import AccessChecker
+        from fortunex.platform.access.directory import BusinessTeamDirectory
+        from fortunex.shared_kernel.application.authorization import set_permission_checker
+        from fortunex.shared_kernel.application.teams import set_team_directory
 
         autodiscover_modules("permissions")  # every app's permission catalogue
+        set_team_directory(BusinessTeamDirectory())
+        set_permission_checker(AccessChecker())
         notifications.install()

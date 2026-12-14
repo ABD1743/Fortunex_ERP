@@ -112,12 +112,12 @@ A subject type must be registered with `documents.register_subject(subject_type,
 | Method and path | What |
 |---|---|
 | `GET types` | Document types (code, name, whether auto-detected) |
-| `POST intake` | multipart `files` (1–20), optional `doc_type`, `subject_type`, `subject_id`, `comment` → the intake batch with one result per file: `ACCEPTED`, `DUPLICATE` (with the existing document), `REJECTED` (with the reason) |
+| `POST intake` | multipart `files` (1–20), optional `doc_type`, `subject_type`, `subject_id`, `comment`, `business_team_id` (left out: your only team) → the intake batch with one result per file: `ACCEPTED`, `DUPLICATE` (with the existing document, when you may see it), `REJECTED` (with the reason) |
 | `GET intake` | My recent uploads, newest first (`?all=true` with `documents.manage`) |
 | `GET intake/{id}` | One upload with its items and their processing state |
-| `GET ?doc_type=&status=&search=&needs_review=&page=` | Documents of the active company (`doc_type=NONE`: not typed yet; `search` matches title, file name or a reference). `?subject_type=&subject_id=` lists the documents of one record |
-| `GET {id}` | A document with its versions, classification, reasons and references |
-| `PATCH {id}` | Title, or the confirmed type (`doc_type`, with `row_version`) |
+| `GET ?doc_type=&status=&search=&needs_review=&page=` | Documents you may see in the active company (`team=` id or `NONE`; `doc_type=NONE`: not typed yet; `search` matches title, file name or a reference). `?subject_type=&subject_id=` lists the documents of one record |
+| `GET {id}` | A document with its team, versions, classification, reasons, references and `allowed_actions` |
+| `PATCH {id}` | Title, the confirmed type (`doc_type`) or the team (`business_team_id`), with `row_version` |
 | `POST {id}/versions` | Upload a new version (multipart `file`, `comment`) |
 | `POST {id}/archive` | Archive a document (`row_version`) |
 | `POST versions/{id}/download-link` | A 5-minute signed link (CLEAN files only) |
@@ -126,10 +126,12 @@ A subject type must be registered with `documents.register_subject(subject_type,
 | `GET queue?status=` | Processing jobs (`documents.manage`) |
 | `GET files/{token}` | The file of a signed link, without a bearer token: attachment, `nosniff`, sandbox CSP, `no-store`. An expired link answers 403, a forged one 404 |
 
+**Who sees what.** `documents.view` on the documents of the person's teams or customers, everyone's own uploads, and what they approve; everything else answers 404. Changes need `documents.upload` or `documents.manage`. The rules, and how a document gets its team, are in [Role & Data Scope §6](role-and-data-scope.md#6-data-scope).
+
 ## 6. Web screens
 
 - **Upload Center** (`/documents/upload`): drag and drop, or browse. Each file shows a progress bar, then its result (accepted, duplicate with a link, rejected with the reason). Below it are my recent uploads with live processing state.
-- **Documents** (`/documents`): filter by type and status, and search by name or reference.
+- **Documents** (`/documents`): filter by type, team and status, and search by name or reference.
 - **Document** (`/documents/:id`):
   - type and confidence, with the reasons and the references found;
   - "Change type";

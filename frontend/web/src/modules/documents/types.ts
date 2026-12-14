@@ -1,3 +1,5 @@
+import type { TeamName } from "@/shared/api/types";
+
 /** Mirrors the OpenAPI schema of /api/v1/documents (see docs/modules/document-intake.md §5). */
 export type FileKind = "PDF" | "XLSX" | "XLS" | "DOCX" | "DOC" | "CSV" | "RTF" | "ZIP" | "EML" | "MSG" | "IMAGE";
 export type VersionStatus =
@@ -95,6 +97,7 @@ export interface DocumentSummary {
   type_source: TypeSource;
   type_confidence: string | null;
   status: DocumentStatus;
+  business_team: TeamName | null;
   subject_type: string;
   subject_id: string | null;
   version_count: number;
@@ -111,6 +114,8 @@ export interface DocumentSummary {
 
 export interface DocumentDetail extends DocumentSummary {
   versions: DocumentVersion[];
+  /** What the signed-in person may do with this document now. */
+  allowed_actions: ("change" | "set_team")[];
 }
 
 export interface IntakeItem {

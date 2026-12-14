@@ -18,7 +18,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from fortunex.docintel import SourceDocument
@@ -37,13 +37,16 @@ from fortunex.platform.ai.domain.rules import (
 )
 from fortunex.platform.ai.extraction import ExtractionResult, NoReader, extract
 from fortunex.platform.ai.models import ExtractionRun
+from fortunex.platform.ai.permissions import RUN_EXTRACTION, VIEW_DRAFTS
 from fortunex.platform.audit import writer as audit
+from fortunex.platform.documents import services as documents
 from fortunex.platform.documents.events import DocumentTypeConfirmed, DocumentVersionProcessed
 from fortunex.platform.documents.models import DocumentVersion
 from fortunex.platform.documents.storage.base import StorageError
 from fortunex.platform.tenancy.models import Company
 from fortunex.shared_kernel.application.context import current_context
-from fortunex.shared_kernel.domain.errors import InvalidStateTransition, NotFound
+from fortunex.shared_kernel.domain.errors import AccessDenied, InvalidStateTransition
+from fortunex.shared_kernel.infrastructure.scoping import in_scope, scoped
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +60,11 @@ def worth_queueing(company_id: UUID, doc_type: str) -> bool:
     # No type yet: only the AI classifier could help.
     enabled, _ = gateway.company_setting(company_id)
     return enabled and gateway.provider() is not None
+
+
+def runs(company_id: UUID) -> QuerySet[ExtractionRun]:
+    """The readings of the documents whose drafts the person may see."""
+    return scoped(ExtractionRun.objects.filter(company_id=company_id), VIEW_DRAFTS, current_context())
 
 
 def enqueue(
@@ -93,11 +101,11 @@ def on_type_confirmed(event: DocumentTypeConfirmed) -> None:
 
 
 def request_run(version_id: UUID) -> ExtractionRun:
-    """A person asks for the version to be read again (``ai.run_extraction``)."""
-    ctx = current_context()
-    version = DocumentVersion.objects.filter(pk=version_id).first()
-    if version is None or ctx is None or not ctx.can_access_company(version.company_id):
-        raise NotFound("Document version not found.")
+    """A person asks for the version to be read again (``ai.run_extraction`` on this document, in
+    its own company)."""
+    version = documents.get_version(version_id)  # not found unless the person may see it
+    if not in_scope(version, RUN_EXTRACTION):
+        raise AccessDenied()
     if version.status not in intelligence.READABLE:
         raise InvalidStateTransition("Only a scanned and read document can be extracted.")
     run = enqueue(

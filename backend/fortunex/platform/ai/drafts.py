@@ -30,7 +30,7 @@ from fortunex.docintel.schemas import (
     label,
     matches,
 )
-from fortunex.platform.ai import matching
+from fortunex.platform.ai import matching, ownership
 from fortunex.platform.ai.domain.confidence import FieldScore, band, draft_confidence, is_required, rule_cap
 from fortunex.platform.ai.domain.dedupe import base_number, order_key
 from fortunex.platform.ai.domain.rules import (
@@ -43,6 +43,7 @@ from fortunex.platform.ai.domain.rules import (
 from fortunex.platform.ai.models import Draft, ExtractionField, ExtractionRun
 from fortunex.platform.ai.validation import Issue, normalise, validate
 from fortunex.platform.audit import writer as audit
+from fortunex.platform.documents.models import Document
 from fortunex.platform.rules import engine as rules
 from fortunex.platform.rules.engine import Outcome, RuleContext, RuleResult
 from fortunex.platform.rules.services import settings_for
@@ -361,6 +362,7 @@ def generate(
 ) -> list[Draft]:
     """Create the run's drafts (inside the run's result transaction)."""
     supersede_older(run)
+    team_id = Document.objects.values_list("business_team_id", flat=True).get(pk=run.document_id)
     drafts: list[Draft] = []
     for n, record in enumerate(records, start=1):
         a = assess(
@@ -390,8 +392,10 @@ def generate(
             reader_checks=record.checks,
             classification_confidence=Decimal(str(run.classification_confidence or 0)),
             status=DraftStatus.READY_FOR_REVIEW,
+            business_team_id=team_id,
         )
         apply(draft, a)
+        ownership.settle(draft, group_id=group_id)
         draft.save()
         write_fields(draft, a.fields, replace=False)
         audit.record(
@@ -408,6 +412,7 @@ def generate(
             group_id=group_id,
         )
         drafts.append(draft)
+    ownership.settle_document(run.document_id)
     return drafts
 
 

@@ -7,7 +7,8 @@ class MastersConfig(AppConfig):
     verbose_name = "Master data"
 
     def ready(self) -> None:
-        from fortunex.modules.masters import ai_matchers, approval
+        from fortunex.modules.masters import ai_matchers, approval, team_customers
 
         approval.install()
         ai_matchers.install()
+        team_customers.install()

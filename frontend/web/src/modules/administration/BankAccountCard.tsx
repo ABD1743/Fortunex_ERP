@@ -3,6 +3,7 @@ import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogT
 import { type ReactNode, useState } from "react";
 
 import { ProblemAlert } from "@/shared/components/ProblemAlert";
+import { useAccess } from "@/shared/hooks/access";
 
 import { type BankAccount, PURPOSES, useBankNumbers, useVerifyBankAccount } from "./bankAccounts";
 
@@ -29,6 +30,7 @@ function state(account: BankAccount): { label: string; color: "success" | "warni
 export function BankAccountCard({ account, onEdit }: { account: BankAccount; onEdit: () => void }) {
   const [checking, setChecking] = useState(false);
   const numbers = useBankNumbers();
+  const { can } = useAccess();
   const hasNumber = Boolean(account.account_no_masked || account.iban_masked);
   const { label, color } = state(account);
   return (
@@ -58,10 +60,12 @@ export function BankAccountCard({ account, onEdit }: { account: BankAccount; onE
       )}
       <ProblemAlert error={numbers.error} />
       <Stack direction="row" spacing={1} sx={{ mt: "auto", flexWrap: "wrap" }} useFlexGap>
-        <Button startIcon={<EditOutlined />} onClick={onEdit} aria-label={`Change ${account.bank_name}`}>
-          Change
-        </Button>
-        {hasNumber && (
+        {can("masters.manage_company_banks") && (
+          <Button startIcon={<EditOutlined />} onClick={onEdit} aria-label={`Change ${account.bank_name}`}>
+            Change
+          </Button>
+        )}
+        {hasNumber && can("masters.view_bank_numbers") && (
           <Button
             disabled={numbers.isPending}
             onClick={() => (numbers.data ? numbers.reset() : numbers.mutate(account))}
@@ -70,7 +74,7 @@ export function BankAccountCard({ account, onEdit }: { account: BankAccount; onE
             {numbers.data ? "Hide number" : "Show number"}
           </Button>
         )}
-        {hasNumber && !account.verified_by && account.is_active && (
+        {hasNumber && !account.verified_by && account.is_active && can("masters.verify_company_banks") && (
           <Button
             variant="contained"
             disabled={account.entered_by_me}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from fortunex.platform.ai.models import (
@@ -99,6 +100,7 @@ class DraftListSerializer(serializers.ModelSerializer):
     total_quantity = serializers.SerializerMethodField()
     total_amount = serializers.SerializerMethodField()
     currency = serializers.SerializerMethodField()
+    business_team = serializers.SerializerMethodField()
 
     class Meta:
         model = Draft
@@ -116,6 +118,7 @@ class DraftListSerializer(serializers.ModelSerializer):
             "total_quantity",
             "total_amount",
             "currency",
+            "business_team",
             "engine",
             "reader",
             "confidence",
@@ -127,6 +130,11 @@ class DraftListSerializer(serializers.ModelSerializer):
             "created_at",
             "row_version",
         )
+
+    @extend_schema_field(AiUserSerializer(allow_null=True))
+    def get_business_team(self, obj: Draft) -> dict[str, str] | None:
+        team = obj.business_team
+        return {"id": str(team.pk), "name": team.name} if team else None
 
     def get_buyer_name(self, obj: Draft) -> str:
         return str(obj.payload.get("buyer_name") or "")
@@ -176,6 +184,7 @@ class DraftDetailSerializer(DraftListSerializer):
     green_threshold = serializers.SerializerMethodField()
     amber_threshold = serializers.SerializerMethodField()
     target = serializers.SerializerMethodField()
+    can_review = serializers.SerializerMethodField()
     run = ExtractionRunSerializer(read_only=True)
 
     class Meta(DraftListSerializer.Meta):
@@ -202,6 +211,7 @@ class DraftDetailSerializer(DraftListSerializer):
             "green_threshold",
             "amber_threshold",
             "target",
+            "can_review",
             "run",
             "fields_",
         )
@@ -209,6 +219,7 @@ class DraftDetailSerializer(DraftListSerializer):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._fields_rows = kwargs.pop("field_rows", None)
         self._thresholds = kwargs.pop("thresholds", None)
+        self._can_review = bool(kwargs.pop("can_review", False))
         super().__init__(*args, **kwargs)
 
     def get_field_rows(self, obj: Draft) -> list[dict[str, Any]]:
@@ -220,6 +231,9 @@ class DraftDetailSerializer(DraftListSerializer):
 
     def get_submitted_by(self, obj: Draft) -> dict[str, str] | None:
         return _user(obj.submitted_by)
+
+    def get_can_review(self, obj: Draft) -> bool:
+        return self._can_review
 
     def get_green_threshold(self, obj: Draft) -> int:
         return self._thresholds.green if self._thresholds else 90

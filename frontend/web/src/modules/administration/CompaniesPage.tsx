@@ -5,6 +5,7 @@ import { useState } from "react";
 import { tokens } from "@/design-system/theme";
 import type { Company } from "@/shared/api/types";
 import { ProblemAlert } from "@/shared/components/ProblemAlert";
+import { useAccess } from "@/shared/hooks/access";
 
 import { BankAccountCard } from "./BankAccountCard";
 import { BankAccountDialog } from "./BankAccountDialog";
@@ -50,6 +51,7 @@ function CompanySection({
   accounts: BankAccount[];
   onEdit: (account?: BankAccount) => void;
 }) {
+  const mayEdit = useAccess().can("masters.manage_company_banks");
   const facts = [
     `Documents start with ${company.doc_prefix}`,
     company.country_code,
@@ -74,15 +76,17 @@ function CompanySection({
             {facts.join(" · ")}
           </Typography>
         </Box>
-        <Button
-          variant="outlined"
-          startIcon={<AddOutlined />}
-          onClick={() => onEdit()}
-          aria-label={`Add bank account for ${company.code}`}
-          sx={{ flexShrink: 0 }}
-        >
-          Bank account
-        </Button>
+        {mayEdit && (
+          <Button
+            variant="outlined"
+            startIcon={<AddOutlined />}
+            onClick={() => onEdit()}
+            aria-label={`Add bank account for ${company.code}`}
+            sx={{ flexShrink: 0 }}
+          >
+            Bank account
+          </Button>
+        )}
       </Stack>
       <Box
         sx={{

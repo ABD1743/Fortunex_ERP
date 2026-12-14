@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from django.db.models import Prefetch, Q, QuerySet
@@ -14,7 +15,7 @@ from fortunex.platform.approvals.models import (
     ApprovalStepApprover,
 )
 from fortunex.platform.approvals.permissions import VIEW_ALL
-from fortunex.shared_kernel.application.authorization import has_permission
+from fortunex.shared_kernel.application.authorization import record_scope
 from fortunex.shared_kernel.application.context import RequestContext
 
 
@@ -32,19 +33,25 @@ def inbox(user_id: UUID) -> QuerySet[ApprovalStep]:
     )
 
 
+def subjects_of_approver(user_id: UUID, subject_type: str) -> QuerySet[ApprovalRequest, Any]:
+    """Ids of the documents of one kind this person decides or decided on (for a subquery)."""
+    steps = ApprovalStepApprover.objects.filter(user_id=user_id).values("step__request_id")
+    return ApprovalRequest.objects.filter(subject_type=subject_type, pk__in=steps).values("subject_id")
+
+
 def visible_requests(ctx: RequestContext) -> QuerySet[ApprovalRequest]:
     """Requests the user may open: their own and those they approve(d).
 
-    Holders of ``approvals.view_all`` see every request of their companies. Company isolation
-    itself is enforced by row-level security.
+    Holders of ``approvals.view_all`` see every request of the companies where they hold it for
+    all records. A request says nothing a screen could limit to a team, so a role that is limited
+    to one gives no more than the person's own requests.
     """
-    base = ApprovalRequest.objects.all()
+    base = ApprovalRequest.objects.filter(company_id__in=ctx.company_ids)
     if ctx.user_id is None:
         return base.none()
-    if has_permission(ctx, VIEW_ALL):
-        return base
+    everything = [c for c in ctx.company_ids if record_scope(ctx, VIEW_ALL, company_id=c).everything]
     involved = ApprovalStepApprover.objects.filter(user_id=ctx.user_id).values("step__request_id")
-    return base.filter(Q(requested_by_id=ctx.user_id) | Q(pk__in=involved))
+    return base.filter(Q(company_id__in=everything) | Q(requested_by_id=ctx.user_id) | Q(pk__in=involved))
 
 
 def with_list_relations(qs: QuerySet[ApprovalRequest]) -> QuerySet[ApprovalRequest]:

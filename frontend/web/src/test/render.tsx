@@ -8,6 +8,8 @@ import { vi } from "vitest";
 import { theme } from "@/design-system/theme";
 import { ApiContext } from "@/shared/api/apiContext";
 import type { ApiClient } from "@/shared/api/client";
+import type { Me } from "@/shared/api/types";
+import { CompanyContext } from "@/shared/hooks/companyContext";
 
 export type FakeApi = ApiClient & {
   get: ReturnType<typeof vi.fn>;
@@ -32,6 +34,38 @@ export function fakeApi(
   } as FakeApi;
 }
 
+/** A person who may do everything these pages offer, member of Team Rani. */
+export const me: Me = {
+  id: "u-1",
+  email: "merchant@fortunex.example",
+  display_name: "Test Merchant",
+  job_title: "Merchandiser",
+  group_id: "g-1",
+  active_company_id: "co-fx",
+  companies: [],
+  roles: [{ code: "MERCHANT", name: "Merchant" }],
+  permissions: [
+    "documents.view",
+    "documents.upload",
+    "documents.manage",
+    "ai.view_drafts",
+    "ai.review_buyer_po",
+    "ai.run_extraction",
+    "ai.manage_automation",
+    "rules.manage_settings",
+    "approvals.manage_policies",
+    "masters.edit_parties",
+    "masters.merge_parties",
+    "masters.edit_seasons",
+    "masters.manage_currencies",
+    "masters.manage_company_banks",
+    "masters.verify_company_banks",
+    "masters.view_bank_numbers",
+  ],
+  teams: [{ id: "team-rani", code: "RANI", name: "Team Rani" }],
+  needs_attention: [],
+};
+
 /** Render a page inside the providers the app uses, at ``path`` matched by ``pattern``. */
 export function renderPage(
   ui: ReactElement,
@@ -40,21 +74,39 @@ export function renderPage(
     path = "/",
     pattern = "*",
     otherRoutes = {},
-  }: { api: ApiClient; path?: string; pattern?: string; otherRoutes?: Record<string, ReactElement> },
+    as = {},
+  }: {
+    api: ApiClient;
+    path?: string;
+    pattern?: string;
+    otherRoutes?: Record<string, ReactElement>;
+    as?: Partial<Me>;
+  },
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const person = { ...me, ...as };
+  const company = {
+    me: person,
+    isLoading: false,
+    error: null,
+    companies: person.companies,
+    activeCompany: person.companies.find((c) => c.id === person.active_company_id),
+    selectCompany: vi.fn(),
+  };
   return render(
     <ThemeProvider theme={theme}>
       <QueryClientProvider client={client}>
         <ApiContext.Provider value={api}>
-          <MemoryRouter initialEntries={[path]}>
-            <Routes>
-              <Route path={pattern} element={ui} />
-              {Object.entries(otherRoutes).map(([route, element]) => (
-                <Route key={route} path={route} element={element} />
-              ))}
-            </Routes>
-          </MemoryRouter>
+          <CompanyContext.Provider value={company}>
+            <MemoryRouter initialEntries={[path]}>
+              <Routes>
+                <Route path={pattern} element={ui} />
+                {Object.entries(otherRoutes).map(([route, element]) => (
+                  <Route key={route} path={route} element={element} />
+                ))}
+              </Routes>
+            </MemoryRouter>
+          </CompanyContext.Provider>
         </ApiContext.Provider>
       </QueryClientProvider>
     </ThemeProvider>,

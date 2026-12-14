@@ -12,12 +12,17 @@ from django.db import IntegrityError, transaction
 from fortunex.modules.masters import public, services
 from fortunex.modules.masters.domain.rules import PartyStatus
 from fortunex.modules.masters.models import Currency, ExchangeRate, Party, PartyAddress, Season
+from fortunex.modules.masters.permissions import (
+    EDIT_PARTIES,
+    EDIT_SEASONS,
+    MANAGE_CURRENCIES,
+    MERGE_PARTIES,
+)
 from fortunex.platform.approvals.domain.rules import Decision
 from fortunex.platform.approvals.models import ApprovalRequest
 from fortunex.platform.approvals.policies import PolicySpec, create_policy
 from fortunex.platform.audit.models import AuditLog
 from fortunex.platform.tenancy.models import Company, TenantGroup
-from fortunex.shared_kernel.application import authorization
 from fortunex.shared_kernel.application.context import use_context
 from fortunex.shared_kernel.domain.errors import (
     BusinessRuleViolation,
@@ -26,6 +31,7 @@ from fortunex.shared_kernel.domain.errors import (
     NotFound,
     ValidationFailed,
 )
+from tests.integration.access_support import allow
 from tests.integration.approvals_support import ctx, decide, user_step
 
 
@@ -497,16 +503,9 @@ def test_country_is_read_only_for_the_application(tenant, as_app_role):
 
 
 # --- API -------------------------------------------------------------------------------------------
-class AllowAll:
-    def has_permission(self, ctx, permission, *, company_id=None) -> bool:
-        return True
-
-
 @pytest.fixture
-def allow_all():
-    authorization.set_permission_checker(AllowAll())
-    yield
-    authorization.set_permission_checker(authorization.DenyAllChecker())
+def allow_all(tenant):
+    allow(tenant["user"], EDIT_PARTIES, MERGE_PARTIES, EDIT_SEASONS, MANAGE_CURRENCIES)
 
 
 def test_api_reads_are_open_but_writes_need_permission(tenant, api):

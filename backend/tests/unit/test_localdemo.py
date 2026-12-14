@@ -15,13 +15,13 @@ from django.urls import resolve
 from jwt import PyJWK
 
 import localdemo
+from fortunex.platform.access.domain.standard import ROLES, TEAMS
 from fortunex.platform.identity.infrastructure.entra import EntraTokenValidator, InvalidToken
 from fortunex.shared_kernel.application import authorization
-from fortunex.shared_kernel.application.authorization import PERMISSION_PATTERN
 from localdemo import guard, views
 from localdemo.apps import LocalDemoConfig
 from localdemo.issuer import LIFETIME, LocalIssuer
-from localdemo.people import ALL, BY_EMAIL, PEOPLE, may
+from localdemo.people import PEOPLE
 
 TENANT = "00000000-0000-4000-8000-00000000de30"
 AUTHORITY = "http://127.0.0.1:8000/localdemo/entra"
@@ -140,15 +140,10 @@ def test_other_computers_see_neither_people_nor_key(local_issuer):
 
 
 # --- people ----------------------------------------------------------------------------------------
-def test_people_have_real_permissions_and_everyone_else_none():
-    codes = {c for p in PEOPLE for c in p.permissions} - {ALL}
-    assert all(PERMISSION_PATTERN.match(c) for c in codes)
-    source = "".join(f.read_text("utf-8") for f in (BACKEND / "fortunex").rglob("*.py"))
-    assert all(f'"{c}"' in source for c in codes)  # no permission the product does not know
-    merchandiser = BY_EMAIL["merchandiser@demo.fortunex.example"]
-    assert may(merchandiser, "ai.review_drafts")
-    assert not may(merchandiser, "approvals.manage_policies")
-    assert not may(None, "ai.review_drafts")
+def test_people_hold_standard_roles_and_teams():
+    assert len({p.email for p in PEOPLE}) == len(PEOPLE)
+    assert {p.role for p in PEOPLE} <= {r.code for r in ROLES}
+    assert {p.team for p in PEOPLE if p.team} <= {t.code for t in TEAMS}
 
 
 # --- the runner ------------------------------------------------------------------------------------

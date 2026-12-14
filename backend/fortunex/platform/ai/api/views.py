@@ -1,5 +1,8 @@
-"""AI Platform Core API (guide docs/modules/ai-platform-core.md §5). Reads are open to signed-in
-users of the company; reviewing, running and managing automation need their permissions."""
+"""AI Platform Core API (guide docs/modules/ai-platform-core.md §5).
+
+Drafts and readings are limited to the person's teams and customers. The services judge each one in
+the record's own company, so these views do not check the company selected on screen.
+"""
 
 from __future__ import annotations
 
@@ -19,7 +22,7 @@ from fortunex.platform.ai import gateway, policies, review, worker
 from fortunex.platform.ai.api import serializers as s
 from fortunex.platform.ai.domain.rules import DEFAULT_AMBER, DEFAULT_GREEN, AutonomyLevel, Band, RunStatus
 from fortunex.platform.ai.models import AutomationPolicy, Draft, ExtractionRun
-from fortunex.platform.ai.permissions import MANAGE_AUTOMATION, REVIEW_DRAFTS, RUN_EXTRACTION
+from fortunex.platform.ai.permissions import MANAGE_AUTOMATION
 from fortunex.platform.ai.targets import target_for
 from fortunex.shared_kernel.api.permissions import requires_permission
 from fortunex.shared_kernel.application.context import current_context
@@ -46,7 +49,10 @@ def _company() -> UUID:
 def _detail(draft: Draft, code: int = status.HTTP_200_OK) -> Response:
     thresholds = policies.thresholds(draft.company_id, draft.doc_type)
     rows = review.fields_of(draft)
-    return Response(s.DraftDetailSerializer(draft, field_rows=rows, thresholds=thresholds).data, status=code)
+    data = s.DraftDetailSerializer(
+        draft, field_rows=rows, thresholds=thresholds, can_review=review.can_review(draft)
+    ).data
+    return Response(data, status=code)
 
 
 class AiStatusView(APIView):
@@ -79,7 +85,9 @@ class RunListView(generics.ListAPIView):
     serializer_class = s.ExtractionRunSerializer
 
     def get_queryset(self) -> QuerySet[ExtractionRun]:
-        rows = ExtractionRun.objects.filter(company_id=_company())
+        if getattr(self, "swagger_fake_view", False):
+            return ExtractionRun.objects.none()
+        rows = worker.runs(_company())
         wanted = [v for v in self.request.query_params.get("status", "").upper().split(",") if v]
         if wanted:
             rows = rows.filter(status__in=[v for v in wanted if v in RunStatus.__members__])
@@ -98,8 +106,6 @@ class RunListView(generics.ListAPIView):
 
 
 class VersionExtractView(APIView):
-    permission_classes = [requires_permission(RUN_EXTRACTION)]
-
     @extend_schema(tags=TAGS, request=None, responses={202: s.ExtractionRunSerializer})
     def post(self, request: Request, pk: UUID) -> Response:
         run = worker.request_run(pk)
@@ -144,8 +150,6 @@ class DraftListView(generics.ListAPIView):
 
 
 class DraftDetailView(APIView):
-    permission_classes = [requires_permission(REVIEW_DRAFTS, safe_methods_open=True)]
-
     @extend_schema(tags=TAGS, responses=s.DraftDetailSerializer)
     def get(self, request: Request, pk: UUID) -> Response:
         return _detail(review.get_draft(pk))
@@ -158,8 +162,6 @@ class DraftDetailView(APIView):
 
 
 class DraftSubmitView(APIView):
-    permission_classes = [requires_permission(REVIEW_DRAFTS)]
-
     @extend_schema(tags=TAGS, request=s.AiRowVersionSerializer, responses=s.DraftDetailSerializer)
     def post(self, request: Request, pk: UUID) -> Response:
         v = _valid(s.AiRowVersionSerializer, request)
@@ -167,8 +169,6 @@ class DraftSubmitView(APIView):
 
 
 class DraftRecheckView(APIView):
-    permission_classes = [requires_permission(REVIEW_DRAFTS)]
-
     @extend_schema(tags=TAGS, request=s.AiRowVersionSerializer, responses=s.DraftDetailSerializer)
     def post(self, request: Request, pk: UUID) -> Response:
         v = _valid(s.AiRowVersionSerializer, request)
@@ -176,8 +176,6 @@ class DraftRecheckView(APIView):
 
 
 class DraftRejectView(APIView):
-    permission_classes = [requires_permission(REVIEW_DRAFTS)]
-
     @extend_schema(tags=TAGS, request=s.DraftRejectSerializer, responses=s.DraftDetailSerializer)
     def post(self, request: Request, pk: UUID) -> Response:
         v = _valid(s.DraftRejectSerializer, request)

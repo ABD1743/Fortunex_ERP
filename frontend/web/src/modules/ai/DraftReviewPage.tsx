@@ -1,4 +1,4 @@
-import { Box, Button, Grid, Link, Paper, Skeleton, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Grid, Link, Paper, Skeleton, Stack, Typography } from "@mui/material";
 import { useMemo, useState } from "react";
 import { Link as RouterLink, useParams } from "react-router";
 
@@ -39,7 +39,7 @@ function DraftView({ draft }: { draft: DraftDetail }) {
 
   const fields = useMemo(() => new Map(draft.fields.map((f) => [f.path, f])), [draft.fields]);
   const header = draft.fields.filter((f) => !f.path.startsWith("lines.") && !DERIVED.has(f.path));
-  const editable = draft.status === "READY_FOR_REVIEW";
+  const editable = draft.status === "READY_FOR_REVIEW" && draft.can_review;
   const { changes, invalid } = collectChanges(edits, removed, added, fields);
   const dirty = changes.length > 0 || invalid;
   const busy = correct.isPending || recheck.isPending || submit.isPending;
@@ -74,7 +74,8 @@ function DraftView({ draft }: { draft: DraftDetail }) {
               {docTypeLabel(draft.doc_type)} · {engineLabel(draft.engine, draft.reader)} ·{" "}
               <Link component={RouterLink} to={`/documents/${draft.document_id}`} underline="hover">
                 {draft.file_name}
-              </Link>
+              </Link>{" "}
+              · {draft.business_team?.name ?? "No team yet"}
             </Typography>
           </Stack>
         </Box>
@@ -112,6 +113,9 @@ function DraftView({ draft }: { draft: DraftDetail }) {
       </Stack>
 
       <MutationProblem error={correct.error ?? recheck.error ?? submit.error} />
+      {draft.status === "READY_FOR_REVIEW" && !draft.can_review && (
+        <Alert severity="info">You can read this draft. Its team corrects it and sends it for approval.</Alert>
+      )}
       <StatusAlert draft={draft} />
       <Findings
         draft={draft}

@@ -22,7 +22,10 @@ from django.db import connection, transaction
 from psycopg import sql
 
 from fortunex.modules.masters import services as masters
-from fortunex.modules.masters.models import Currency, Party
+from fortunex.modules.masters.models import BusinessTeamCustomer, Currency, Party
+from fortunex.platform.access.domain.rules import GrantStatus
+from fortunex.platform.access.models import BusinessTeam, BusinessTeamMember, UserRole
+from fortunex.platform.access.services import RoleGrant, grant_role
 from fortunex.platform.approvals import services as approvals
 from fortunex.platform.approvals.domain.rules import Decision
 from fortunex.platform.approvals.models import ApprovalRequest
@@ -35,11 +38,12 @@ from localdemo.people import PEOPLE, Person
 PASSWORD_ENV = "LOCAL_DEMO_API_PASSWORD"  # noqa: S105 (the variable's name)
 
 #: Buyers of the ERP Agent's sample documents. Left out on purpose: the Colombian Falabella company,
-#: so a demonstration can show an order waiting until its buyer is added and approved.
+#: so a demonstration can show an order waiting until its buyer is added and approved. The last
+#: column is the teams that serve the buyer: with one team the ERP gives it the buyer's documents.
 BUYERS = (
-    ("FALCL", "Falabella Chile", "CL"),
-    ("FALRET", "FALABELLA RETAIL S.A.", "CL"),
-    ("WMT", "WAL-MART STORES, INC.", "US"),
+    ("FALCL", "Falabella Chile", "CL", ("RANI",)),
+    ("FALRET", "FALABELLA RETAIL S.A.", "CL", ("RANI",)),
+    ("WMT", "WAL-MART STORES, INC.", "US", ("AMIT", "RANI", "VANDANA")),
 )
 
 
@@ -79,6 +83,8 @@ class Command(BaseCommand):
                 entra_oid=person.object_id,
                 stdout=self._quiet(),
             )
+        for person in PEOPLE:
+            self._access(person)
         created = self._masters()
         self.stdout.write(
             f"Local demo ready: database {config.DATABASE}, {len(PEOPLE)} people, "
@@ -134,12 +140,29 @@ class Command(BaseCommand):
         finally:
             del os.environ[PASSWORD_ENV]
 
+    @staticmethod
+    def _access(person: Person) -> None:
+        """The person's real role and team, through the same rules as in production."""
+        user = User.objects.get(email=person.email)
+        with transaction.atomic():
+            if not UserRole.objects.filter(
+                user=user, role__code=person.role, status=GrantStatus.ACTIVE
+            ).exists():
+                grant_role(user.group_id, RoleGrant(user.pk, person.role, "Local demo"))
+            if person.team is None:
+                return
+            team = BusinessTeam.objects.get(group_id=user.group_id, code=person.team)
+            if not BusinessTeamMember.objects.filter(business_team=team, user=user).exists():
+                BusinessTeamMember.objects.create(
+                    group_id=user.group_id, business_team=team, user=user, team_role=person.team_role
+                )
+
     def _masters(self) -> int:
         """USD and the sample buyers, through the same services and approval as the screens use."""
         Currency.objects.filter(code="USD", is_active=False).update(is_active=True)
         people = {p.key: p for p in PEOPLE}
         created = 0
-        for code, name, country in BUYERS:
+        for code, name, country, _ in BUYERS:
             if Party.objects.filter(code=code).exists():
                 continue
             with transaction.atomic():
@@ -158,6 +181,12 @@ class Command(BaseCommand):
                         comment="Demo",
                     )
             created += 1
+        for code, _, _, teams in BUYERS:
+            party = Party.objects.get(code=code)
+            for team in BusinessTeam.objects.filter(group_id=party.group_id, code__in=teams):
+                BusinessTeamCustomer.objects.get_or_create(
+                    group_id=party.group_id, business_team=team, party=party, company=None
+                )
         return created
 
 

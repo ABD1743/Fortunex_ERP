@@ -6,6 +6,7 @@ from fortunex.platform.observability.views import liveness, readiness
 api_v1 = [
     path("", include("fortunex.platform.identity.api.urls")),
     path("tenancy/", include("fortunex.platform.tenancy.api.urls")),
+    path("access/", include("fortunex.platform.access.api.urls")),
     path("approvals/", include("fortunex.platform.approvals.api.urls")),
     path("notifications/", include("fortunex.platform.notifications.api.urls")),
     path("documents/", include("fortunex.platform.documents.api.urls")),

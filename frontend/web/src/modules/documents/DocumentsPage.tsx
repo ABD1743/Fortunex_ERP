@@ -24,6 +24,7 @@ import { useEffect, useState } from "react";
 import { Link as RouterLink, useSearchParams } from "react-router";
 
 import { ProblemAlert } from "@/shared/components/ProblemAlert";
+import { useAccess, useTeamChoices } from "@/shared/hooks/access";
 
 import { type DocumentFilters, useDocuments, useDocumentTypes } from "./api";
 import { StatusChip } from "./components/StatusChip";
@@ -31,15 +32,18 @@ import { formatBytes, formatDateTime, referenceLabel } from "./format";
 
 const PAGE_SIZE = 50; // server page size (StandardPagination)
 
-/** All documents of the active company, filterable by type, reference and review state. */
+/** The documents the person may see in the active company, by type, team, reference and state. */
 export function DocumentsPage() {
   const [params, setParams] = useSearchParams();
   const types = useDocumentTypes();
+  const { can } = useAccess();
+  const { choices } = useTeamChoices();
   const [search, setSearch] = useState(params.get("search") ?? "");
   const [page, setPage] = useState(1);
   const filters: DocumentFilters = {
     docType: params.get("type") ?? "",
     search: params.get("search") ?? "",
+    team: params.get("team") ?? "",
     needsReview: params.get("review") === "1",
     status: params.get("archived") === "1" ? "ARCHIVED" : "ACTIVE",
   };
@@ -67,12 +71,20 @@ export function DocumentsPage() {
     <Stack spacing={2}>
       <Stack direction="row" alignItems="center" justifyContent="space-between">
         <Typography variant="h1">Documents</Typography>
-        <Button component={RouterLink} to="/documents/upload" variant="contained" startIcon={<UploadFileOutlined />}>
-          Upload
-        </Button>
+        {can("documents.upload") && (
+          <Button component={RouterLink} to="/documents/upload" variant="contained" startIcon={<UploadFileOutlined />}>
+            Upload
+          </Button>
+        )}
       </Stack>
       <Paper sx={{ p: 2 }}>
-        <Stack direction={{ xs: "column", md: "row" }} spacing={2} alignItems={{ md: "center" }}>
+        <Stack
+          direction={{ xs: "column", md: "row" }}
+          spacing={2}
+          useFlexGap
+          alignItems={{ md: "center" }}
+          sx={{ flexWrap: { md: "wrap" } }}
+        >
           <TextField
             label="Search"
             placeholder="Title, file name, PO, invoice, style…"
@@ -91,6 +103,21 @@ export function DocumentsPage() {
             <MenuItem value="NONE">Not typed yet</MenuItem>
             {(types.data ?? []).map((t) => (
               <MenuItem key={t.code} value={t.code}>
+                {t.name}
+              </MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            select
+            label="Team"
+            value={filters.team}
+            onChange={(event) => setParam("team", event.target.value)}
+            sx={{ minWidth: 180 }}
+          >
+            <MenuItem value="">All teams</MenuItem>
+            <MenuItem value="NONE">No team yet</MenuItem>
+            {choices.map((t) => (
+              <MenuItem key={t.id} value={t.id}>
                 {t.name}
               </MenuItem>
             ))}
@@ -127,6 +154,7 @@ export function DocumentsPage() {
                   <TableRow>
                     <TableCell>Document</TableCell>
                     <TableCell>Type</TableCell>
+                    <TableCell>Team</TableCell>
                     <TableCell>References</TableCell>
                     <TableCell>Status</TableCell>
                     <TableCell align="right">Versions</TableCell>
@@ -147,6 +175,9 @@ export function DocumentsPage() {
                         )}
                       </TableCell>
                       <TableCell>{d.doc_type_name ?? <Typography color="text.secondary">Not typed</Typography>}</TableCell>
+                      <TableCell>
+                        {d.business_team?.name ?? <Typography color="text.secondary">No team yet</Typography>}
+                      </TableCell>
                       <TableCell>
                         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, maxWidth: 320 }}>
                           {d.references.slice(0, 3).map((r) => (

@@ -177,7 +177,7 @@ Watch for:
 | # | Blocker | Blocks | Exact reason |
 |---|---|---|---|
 | 1 | **No Sale Order module** | Saving any order | No draft target is registered for `BUYER_PO` or `SALES_ORDER_EXCEL`; `submit` answers `no_save_target` |
-| 2 | **No Role & Data Scope module** | Any use outside the local demo | `DenyAllChecker` refuses every permission; `APPROVER_DIRECTORY` is empty |
+| 2 | **No Role & Data Scope module** | Any use outside the local demo | At the time of this report `DenyAllChecker` refused every permission and `APPROVER_DIRECTORY` was empty. Permissions and data scope were built on 14 December 2026; approvers by role are step 3 of [that module](modules/role-and-data-scope.md) |
 | 3 | AI model not proven | Documents without a fixed reader | No key, no accuracy figure, decision A2 open |
 | 4 | No real Wal-Mart or Cencosud file | Trust in those two readers | Please supply one or two of each |
 | 5 | Azure never deployed | Production | Templates compile, but nothing has run there |

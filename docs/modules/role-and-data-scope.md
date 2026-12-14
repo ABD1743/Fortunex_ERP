@@ -1,9 +1,9 @@
 # Role & Data Scope — design
 
-**Status:** Approved by the ERP lead on 13 December 2026 with the recommendations of [§15](#15-decisions-needed). **Step 1 of [§14](#14-delivery) is built; steps 2–5 are not**, so permissions are still refused everywhere except in the local demo.
+**Status:** Approved by the ERP lead on 13 December 2026 with the recommendations of [§15](#15-decisions-needed). **Steps 1 and 2 of [§14](#14-delivery) are built; steps 3–5 are not.** Roles, teams and data scope now decide every call. What is missing outside the local demo: approvers are not yet found by role (step 3), and roles are given with a command, not on a screen (step 4).
 **Package:** `fortunex/platform/access/` · **Schemas:** `adm`, `core` · **Sprint 1 module 6**, tickets 1, 2 and the access part of 11
 
-This module decides **who may do what, in which company, on whose records**. It replaces two stand-ins: the permission checker that refuses everything (`DenyAllChecker`) and the empty `APPROVER_DIRECTORY`. Until it exists nobody can work outside the local demo.
+This module decides **who may do what, in which company, on whose records**. It replaces two stand-ins: the permission checker that refuses everything (`DenyAllChecker`, replaced in step 2) and the empty `APPROVER_DIRECTORY` (step 3).
 
 ## 1. Five questions, five answers
 
@@ -165,10 +165,10 @@ EDIT_PARTIES = Permission("masters.edit_parties", "Create and change buyers, fac
 | `masters.manage_company_banks` | ADMIN | COMPANY | ACCOUNTS_HEAD, COMMERCIAL_HEAD |
 | `masters.verify_company_banks` | ADMIN | COMPANY | ACCOUNTS_HEAD, MANAGEMENT |
 | `masters.view_bank_numbers` | VIEW | COMPANY | ACCOUNTS_HEAD, COMMERCIAL_HEAD, MANAGEMENT |
-| `documents.view` *(new)* | VIEW | COMPANY | All, and VIEWER |
-| `documents.upload` *(new)* | WORK | COMPANY | All |
+| `documents.view` | VIEW | COMPANY | All, and VIEWER |
+| `documents.upload` | WORK | COMPANY | All. Roles that see every team change only their own uploads (§6.4) |
 | `documents.manage` | ADMIN | COMPANY | BUSINESS_HEAD, COMMERCIAL_HEAD |
-| `ai.view_drafts` *(new)* | VIEW | COMPANY | MANAGEMENT, BUSINESS_HEAD, MERCH_MANAGER, MERCHANT, DATA_ENTRY, COMMERCIAL_HEAD, COMMERCIAL_EXEC, INTERNAL_AUDIT |
+| `ai.view_drafts` | VIEW | COMPANY | MANAGEMENT, BUSINESS_HEAD, MERCH_MANAGER, MERCHANT, DATA_ENTRY, COMMERCIAL_HEAD, COMMERCIAL_EXEC, INTERNAL_AUDIT |
 | `ai.run_extraction` | WORK | COMPANY | BUSINESS_HEAD, MERCH_MANAGER, MERCHANT, DATA_ENTRY, COMMERCIAL_HEAD, COMMERCIAL_EXEC |
 | `ai.review_buyer_po`, `ai.review_sales_order_excel` *(replace `ai.review_drafts`)* | WORK | COMPANY | BUSINESS_HEAD, MERCH_MANAGER, MERCHANT, DATA_ENTRY |
 | `ai.manage_automation` | ADMIN | COMPANY | MANAGEMENT |
@@ -240,7 +240,20 @@ Tests keep it that way: one fails when a model has a `business_team_id` but no s
 2. Otherwise, once the buyer is known: the only team serving that buyer in `core.business_team_customer`.
 3. Otherwise none. With three teams on Walmart USA the system does not guess. Unassigned documents show under **"No team yet"** to people with scope `ALL` and to the uploader. A Business Head can claim one for their team if the buyer is one of their customers.
 
-Documents and drafts that exist today start unassigned and follow the same route.
+Documents and drafts that existed before step 2 start unassigned and follow the same route: *Check again* on a draft finds its buyer and team.
+
+### 6.4 How it was built (step 2)
+
+* **Buyer match must be exact.** Only a buyer matched with 100 gives a document its team. A similar name could hand an order to the wrong team. Merged parties count as one.
+* **The document's team wins** over the buyer's. Drafts move with their document. A draft waiting for approval blocks the move, because its approvers were chosen for the old team.
+* **Seeing everything is not changing everything.** `documents.upload` lets a team correct its documents together. Roles with scope `ALL` (Accounts, Internal Audit, Management, Commercial Executive) rename, replace and archive only what they uploaded themselves; other people's documents need `documents.manage`.
+* **Taking a document without a team:** a person with `documents.manage` for a team may take it when the buyer is that team's.
+* **Duplicates.** The same file already received from another team is refused as *already received*, without its name, uploader or link. Two drafts for the same PO number of the same buyer do name each other, on purpose: sending an order twice is the greater harm.
+* **Approvers** open the draft and its document, read only, for as long as they are named on a step, also after the decision.
+* **Open to everyone signed in:** AI status, AI settings and policies, the list of business rules, team names, master data and masked bank accounts of the companies they may enter. These hold no orders or prices.
+* **Who gets through each endpoint** is in [`endpoint_access.json`](../../backend/tests/integration/endpoint_access.json): every endpoint, called by every role and by a person without one, on a record of the own team and of another team. A new endpoint, or a change of who gets through, fails the tests until that file is written again and reviewed.
+
+**For developers.** A model with a team declares `scope_columns`; lists start from `scoped(rows, PERMISSION)`, single records use `in_scope(record, PERMISSION)`. A test fails when a model has a `business_team` without the declaration.
 
 ## 7. Roles
 
@@ -332,28 +345,25 @@ platform/access/
   catalogue.py     Permission, registry
   checker.py       AccessChecker → set_permission_checker()
   directory.py     AccessApproverDirectory → APPROVER_DIRECTORY
-  scoping.py       scoped(), ScopeColumns
   services.py      commands: grant, revoke, delegate, team and role changes
   selectors.py     queries of the admin screens
   public.py        what other modules may import
   api/  management/commands/  migrations/
 ```
 
-`access` may import `approvals`, `notifications`, `identity` and `tenancy`; none of them may import `access`. They reach it through the existing ports. `scoped()` is declared in the shared kernel beside `has_permission` and refuses everything until this module installs it. Both rules become import-linter contracts.
+`access` may import `approvals`, `notifications`, `identity` and `tenancy`; none of them may import `access`. They reach it through the existing ports. `scoped()` and `ScopeColumns` are in the shared kernel (`infrastructure/scoping.py`) beside `has_permission`, and give nothing until this module installs its checker. Which team serves which buyer comes from `masters` through the `CustomerSource` port. Import-linter contracts hold these rules.
 
 **Speed and freshness.** The first check in a request loads the person's roles, permissions, teams and scopes with one indexed query each and keeps them for that request only. Nothing is cached between requests, so a revoked role stops working at the next click, on every server.
 
-**Checks without a company.** `has_permission(ctx, code)` with no company currently has no defined meaning. It will mean "in **every** company the person may enter". For filters there is `companies_with_permission(ctx, code)`.
+**Checks without a company.** `has_permission(ctx, code)` with no company currently has no defined meaning. It means "in **every** company the person may enter". Filters use `scoped()`, which judges each company by itself.
 
-### Corrections to existing code
-
-Nothing is exposed today, because every check is refused. These must be fixed in the same release that turns permissions on:
+### Corrections to existing code (done in step 2)
 
 | Where | Now | Change |
 |---|---|---|
 | `ai/review.py` (`_locked`), `ai/worker.py` (`request_run`) | The view checks the permission in the company **selected on screen**; the service only checks that the person may enter the draft's company. A reviewer in FX with plain access to IG could change an IG draft | Check in the record's company |
 | `documents/services.py` (`can_manage`) | The same | The same |
-| `approvals/selectors.py` (`visible_requests`) | `approvals.view_all` without a company shows every company's requests | Filter by `companies_with_permission` |
+| `approvals/selectors.py` (`visible_requests`) | `approvals.view_all` without a company shows every company's requests | Judge each company by itself |
 | `documents`, `ai` list views | Any signed-in user reads all documents and drafts of the company | `documents.view`, `ai.view_drafts` and `scoped()` |
 | `identity` `provision_user` | Changes default access with a bulk update, which skips the audit log | Use the access service |
 
@@ -401,15 +411,15 @@ Menus, buttons and pages follow `/me`. A page opened without permission says whi
 
 ## 14. Delivery
 
-Each step leaves `main` working; permissions stay refused until step 3 is complete.
+Each step leaves `main` working. Until step 3 is complete, approvals that name a role find nobody outside the local demo.
 
 | Step | Content | Done when |
 |---|---|---|
 | 1 ✔ | `btree_gist` in Bicep, tables, RLS, trigger, catalogue, seeds for 18 roles and 7 teams, `sync_permissions`, `grant_role` | A first administrator exists in a fresh database |
-| 2 | Checker, `scoped()`, corrections of §10, `/me`, endpoint matrix | No endpoint reads across company or team |
+| 2 ✔ | Checker, `scoped()`, corrections of §10, `/me`, endpoint matrix | No endpoint reads across company or team |
 | 3 | Approver directory, delegation, engine changes of §9, `USER_ROLE` policy | All seeded policies find approvers; the revoked-role test passes |
 | 4 | Access API and screens, notifications, access review | An administrator sets up a merchant without IT help |
-| 5 | Local demo uses real roles and `localdemo/access.py` is deleted; user and team import with a dry run; developer guide | Demo script passes with seeded roles |
+| 5 | `localdemo/access.py` is deleted (the demo people already have real roles and teams since step 2; the file still finds approvers until step 3); user and team import with a dry run; developer guide | Demo script passes with seeded roles |
 
 Columns on existing tables come with the step that uses them: team and customer on `core.document` and `ai.draft` in step 2, delegation on the approval tables in step 3. Codes marked *(new)* in §5.1 are declared when the code first checks them, so a role never shows a switch that does nothing.
 

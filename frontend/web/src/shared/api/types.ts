@@ -20,6 +20,26 @@ export interface Me {
   group_id: string;
   active_company_id: string | null;
   companies: Company[];
+  /** Roles that count in the active company. */
+  roles: { code: string; name: string }[];
+  /** Permissions in the active company, for menus and buttons. The server checks every call. */
+  permissions: string[];
+  teams: Team[];
+  needs_attention: Attention[];
+}
+
+/** Why a person may see nothing yet. */
+export type Attention = "no_company" | "no_role" | "no_team";
+
+export interface Team {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface TeamName {
+  id: string;
+  name: string;
 }
 
 export interface Page<T> {

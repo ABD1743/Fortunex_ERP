@@ -7,10 +7,14 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 
+from fortunex.platform.access import seed
+from fortunex.platform.access.models import BusinessTeam, UserRole
 from fortunex.platform.approvals.domain.rules import ApproverScope
 from fortunex.platform.identity.models import User, UserCompanyAccess
+from fortunex.shared_kernel.application.authorization import has_permission, record_scope
 from fortunex.shared_kernel.application.context import RequestContext
-from localdemo.access import DemoApproverDirectory, DemoPermissionChecker
+from localdemo.access import DemoApproverDirectory
+from localdemo.management.commands.prepare_local_demo import Command
 from localdemo.people import PEOPLE
 
 pytestmark = pytest.mark.postgres
@@ -26,21 +30,32 @@ def demo_users(tenant):
     return users
 
 
-def test_permissions_hold_for_the_person_and_their_company_only(tenant, demo_users):
-    checker = DemoPermissionChecker()
-    fx, ig = tenant["fx"].pk, tenant["ig"].pk
+@pytest.fixture
+def bootstrapped(tenant):
+    seed.sync_permissions()
+    seed.seed_standard_access(tenant["group"].pk)
 
-    def ctx(user: User) -> RequestContext:
+
+def test_people_get_their_real_role_and_team_once(tenant, demo_users, bootstrapped):
+    prepare = Command()
+    for _ in range(2):  # the demo is prepared again at every start
+        for person in PEOPLE:
+            prepare._access(person)
+    assert UserRole.objects.count() == len(PEOPLE)
+    fx = tenant["fx"].pk
+
+    def ctx(key: str) -> RequestContext:
+        user = demo_users[key]
         return RequestContext(correlation_id="t", user_id=user.pk, group_id=user.group_id, company_ids=(fx,))
 
-    merchandiser = ctx(demo_users["merchandiser"])
-    assert checker.has_permission(merchandiser, "ai.review_drafts", company_id=fx)
-    assert not checker.has_permission(merchandiser, "ai.review_drafts", company_id=ig)
-    assert not checker.has_permission(merchandiser, "ai.manage_automation")
-    assert not checker.has_permission(ctx(tenant["user"]), "ai.review_drafts")  # not a demo person
-    assert not checker.has_permission(RequestContext(correlation_id="t"), "ai.review_drafts")
-    User.objects.filter(pk=demo_users["merchandiser"].pk).update(is_active=False)
-    assert not checker.has_permission(merchandiser, "ai.review_drafts")
+    rani = BusinessTeam.objects.get(code="RANI").pk
+    scope = record_scope(ctx("merchandiser"), "ai.review_buyer_po", company_id=fx)
+    assert scope.teams == {rani}
+    assert not has_permission(ctx("merchandiser"), "ai.manage_automation", company_id=fx)
+    assert record_scope(ctx("management"), "ai.view_drafts", company_id=fx).everything
+    # Administrators give access; they see no business data themselves.
+    assert has_permission(ctx("it.admin"), "approvals.manage_policies")
+    assert record_scope(ctx("it.admin"), "ai.view_drafts", company_id=fx).is_empty
 
 
 def test_approvers_are_the_people_with_the_role(tenant, demo_users):

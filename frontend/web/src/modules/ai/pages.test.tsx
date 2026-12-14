@@ -12,6 +12,16 @@ import type { DraftDetail } from "./types";
 
 const DRAFT = "/api/v1/ai/drafts/draft-1";
 
+describe("DraftReviewPage for a reader", () => {
+  it("shows the draft without any way to change it", async () => {
+    renderDraft({ ...draft, can_review: false });
+    expect(await screen.findByText(/You can read this draft/)).toBeInTheDocument();
+    expect(screen.getByText(/Team Rani/)).toBeInTheDocument();
+    for (const name of ["Send for approval", "Reject", "Check again", "Add line"])
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  });
+});
+
 function renderDraft(value: DraftDetail, send?: (...args: unknown[]) => unknown) {
   const api = fakeApi({ [DRAFT]: value, "/api/v1/documents/versions/ver-1/text": text }, send);
   renderPage(<DraftReviewPage />, { api, path: "/ai/drafts/draft-1", pattern: "/ai/drafts/:draftId" });

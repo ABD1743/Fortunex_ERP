@@ -38,6 +38,7 @@ describe("UploadCenterPage", () => {
     expect(path).toBe("/api/v1/documents/intake");
     expect(form.getAll("files")).toHaveLength(2);
     expect(form.get("doc_type")).toBe("BUYER_PO");
+    expect(form.get("business_team_id")).toBe("team-rani"); // the only team of the person
   });
 
   it("refuses unsupported and empty files before sending", async () => {

@@ -74,8 +74,12 @@ def test_seeds_create_the_standard_set_once(access):
     assert Permission.objects.filter(is_active=True).count() == len(catalogue.declared_permissions())
     merchant = Role.objects.get(group_id=group, code="MERCHANT")
     assert set(merchant.permissions.values_list("code", flat=True)) == {
-        "ai.review_drafts",
+        "ai.review_buyer_po",
+        "ai.review_sales_order_excel",
         "ai.run_extraction",
+        "ai.view_drafts",
+        "documents.upload",
+        "documents.view",
         "masters.edit_parties",
     }
     before = (RolePermission.objects.count(), RoleConflict.objects.count(), AuditLog.objects.count())
@@ -305,6 +309,7 @@ def test_api_role_sees_its_group_only_and_cannot_delete_history(access, person, 
 
 def test_manual_sql_is_written_to_the_audit_trail(access, person):
     row = give(access, person("a"), "MERCHANT")
+    held = RolePermission.objects.filter(role_id=row.role_id).count()
     direct = AuditLog.objects.filter(action="DIRECT_SQL_CHANGE")
     assert direct.count() == 0  # the application's own changes are audited by the application
     with connection.cursor() as c:
@@ -318,7 +323,7 @@ def test_manual_sql_is_written_to_the_audit_trail(access, person):
     assert entry.changes["application"] == "psql"
     assert entry.changes["before"]["valid_to"] is None
     assert entry.changes["after"]["valid_to"] == "2099-01-01"
-    assert direct.filter(entity_type="access.rolepermission").count() == 3
+    assert direct.filter(entity_type="access.rolepermission").count() == held > 0
     with connection.cursor() as c:  # the hash chain accepts these rows
         c.execute("SELECT audit.seal(5000)")
         c.execute("SELECT audit.verify_chain(%s)", [f"group:{access['group'].pk}"])

@@ -47,8 +47,16 @@ def test_failing_subscriber_propagates():
 
 
 def test_permissions_are_denied_until_a_checker_is_installed():
-    ctx = RequestContext(correlation_id="t", user_id=uuid4())
-    assert authorization.has_permission(ctx, "approvals.manage_policies") is False
+    company = uuid4()
+    ctx = RequestContext(correlation_id="t", user_id=uuid4(), company_ids=(company,))
+    previous = authorization.get_permission_checker()
+    authorization.set_permission_checker(authorization.DenyAllChecker())
+    try:
+        assert authorization.has_permission(ctx, "approvals.manage_policies") is False
+        assert authorization.record_scope(ctx, "documents.view", company_id=company).is_empty
+        assert authorization.access_summary(ctx) == authorization.AccessSummary()
+    finally:
+        authorization.set_permission_checker(previous)
 
 
 def test_installed_checker_decides_and_anonymous_is_denied():

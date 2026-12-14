@@ -1,3 +1,5 @@
+import type { TeamName } from "@/shared/api/types";
+
 /** AI Platform Core API shapes (backend fortunex/platform/ai/api/serializers.py). */
 
 export type Band = "GREEN" | "AMBER" | "RED";
@@ -118,6 +120,7 @@ export interface DraftSummary {
   title: string;
   file_name: string;
   buyer_name: string;
+  business_team: TeamName | null;
   total_quantity: number | null;
   total_amount: number | null;
   currency: string;
@@ -149,6 +152,8 @@ export interface OrderLine {
 }
 
 export interface DraftDetail extends DraftSummary {
+  /** The person may correct, submit and reject this draft; others who see it only read it. */
+  can_review: boolean;
   schema_name: string;
   payload: Record<string, unknown> & { lines?: OrderLine[] };
   extracted_payload: Record<string, unknown>;

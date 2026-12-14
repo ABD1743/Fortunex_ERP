@@ -23,18 +23,37 @@ export interface NavItem {
   label: string;
   icon: ReactElement;
   group: string;
+  /** Shown to people who hold one of these permissions; without it, to everyone. */
+  anyOf?: string[];
+}
+
+export function visibleNavItems(can: (permission: string) => boolean): NavItem[] {
+  return navItems.filter((item) => !item.anyOf || item.anyOf.some(can));
 }
 
 export const navItems: NavItem[] = [
   { path: "/", label: "Home", icon: <HomeOutlined fontSize="small" />, group: "Workspace" },
   { path: "/approvals", label: "Approvals", icon: <FactCheckOutlined fontSize="small" />, group: "Workspace" },
-  { path: "/ai/inbox", label: "Document Inbox", icon: <InboxOutlined fontSize="small" />, group: "Documents" },
-  { path: "/documents", label: "Documents", icon: <DescriptionOutlined fontSize="small" />, group: "Documents" },
+  {
+    path: "/ai/inbox",
+    label: "Document Inbox",
+    icon: <InboxOutlined fontSize="small" />,
+    group: "Documents",
+    anyOf: ["ai.view_drafts"],
+  },
+  {
+    path: "/documents",
+    label: "Documents",
+    icon: <DescriptionOutlined fontSize="small" />,
+    group: "Documents",
+    anyOf: ["documents.view"],
+  },
   {
     path: "/documents/upload",
     label: "Upload Center",
     icon: <UploadFileOutlined fontSize="small" />,
     group: "Documents",
+    anyOf: ["documents.upload"],
   },
   { path: "/masters/buyers", label: "Buyers", icon: <StorefrontOutlined fontSize="small" />, group: "Master data" },
   { path: "/masters/brands", label: "Brands", icon: <LocalOfferOutlined fontSize="small" />, group: "Master data" },
@@ -58,11 +77,13 @@ export const navItems: NavItem[] = [
     label: "Approval policies",
     icon: <RuleOutlined fontSize="small" />,
     group: "Administration",
+    anyOf: ["approvals.manage_policies", "approvals.view_all"],
   },
   {
     path: "/ai/settings",
     label: "AI automation",
     icon: <AutoAwesomeOutlined fontSize="small" />,
     group: "Administration",
+    anyOf: ["ai.manage_automation", "rules.manage_settings"],
   },
 ];

@@ -25,9 +25,9 @@ from fortunex.platform.approvals.policies import PolicySpec, create_policy
 from fortunex.platform.audit.models import AuditLog
 from fortunex.platform.documents.models import Document
 from fortunex.platform.documents.services import DocumentChange, update_document
-from fortunex.shared_kernel.application import authorization
 from fortunex.shared_kernel.application.context import RequestContext, use_context
 from fortunex.shared_kernel.domain.errors import BusinessRuleViolation
+from tests.integration.access_support import DRAFTS, allow
 from tests.integration.approvals_support import ctx, decide, user_step
 from tests.integration.test_documents import PO_LINES, make_pdf, only_version, process, store, types, upload
 from tests.unit.test_docintel_cencosud import pi as cencosud_pi
@@ -94,7 +94,8 @@ def order_policy(tenant, people, dhaka):
 
 @pytest.fixture
 def masters_data(tenant):
-    """Falabella is a live customer; USD is an active currency."""
+    """Falabella is a live customer, USD an active currency, and the person reviews drafts."""
+    allow(tenant["user"], *DRAFTS)
     Currency.objects.filter(code="USD").update(is_active=True)
     with use_context(ctx(tenant, tenant["user"])):
         party = masters.create_party(
@@ -391,16 +392,9 @@ def test_drafts_are_company_scoped(tenant, store, types, masters_data, as_app_ro
 
 
 # --- API -------------------------------------------------------------------------------------------
-class AllowAi:
-    def has_permission(self, ctx, permission, *, company_id=None):
-        return permission.startswith(("ai.", "rules."))
-
-
 @pytest.fixture
-def allow_ai() -> Iterator[None]:
-    authorization.set_permission_checker(AllowAi())
-    yield
-    authorization.set_permission_checker(authorization.DenyAllChecker())
+def allow_ai(tenant) -> None:
+    allow(tenant["user"], "ai.manage_automation", "rules.manage_settings")
 
 
 def test_api_review_flow(tenant, store, types, masters_data, target, order_policy, api, allow_ai):
@@ -450,14 +444,16 @@ def test_api_review_flow(tenant, store, types, masters_data, target, order_polic
     assert "cannot be switched off" in str(locked.json())
 
 
-def test_api_needs_permissions(tenant, store, types, masters_data, api):
+def test_api_needs_permissions(tenant, store, types, masters_data, people, api):
     version = only_version(upload(tenant, ("orders.csv", ORDER_CSV), doc_type="SALES_ORDER_EXCEL"))
     process()
     run_ai()
-    client = api(tenant["user"])
+    client = api(people["mgmt"])
     draft = draft_of(version)
-    assert client.get(f"/api/v1/ai/drafts/{draft.pk}").status_code == 200  # reading is open
-    assert client.post(f"/api/v1/ai/drafts/{draft.pk}/reject", {"row_version": 1, "reason": "no"},
+    assert client.get(f"/api/v1/ai/drafts/{draft.pk}").status_code == 404  # nothing is open
+    allow(people["mgmt"], "ai.view_drafts", "documents.view")
+    assert client.get(f"/api/v1/ai/drafts/{draft.pk}").json()["can_review"] is False
+    assert client.post(f"/api/v1/ai/drafts/{draft.pk}/reject", {"row_version": 1, "reason": "not ours"},
                        format="json").status_code == 403  # fmt: skip
     assert client.post(f"/api/v1/ai/versions/{version.pk}/extract").status_code == 403
     assert client.put("/api/v1/ai/settings", {"ai_enabled": False}, format="json").status_code == 403
