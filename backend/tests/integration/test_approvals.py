@@ -11,6 +11,7 @@ from django.db import DatabaseError, transaction
 from django.test import override_settings
 
 from fortunex.platform.approvals import registry, services
+from fortunex.platform.approvals.deciders import ApproverDirectoryUnavailable
 from fortunex.platform.approvals.domain.rules import Decision
 from fortunex.platform.approvals.models import ApprovalAction, ApprovalRequest, ApprovalStep
 from fortunex.platform.approvals.policies import PolicySpec, StepSpec, create_policy
@@ -244,6 +245,9 @@ class FakeDirectory:
     def users_with_roles(self, *, group_id, company_id, roles, scope, attributes):
         return set().union(*(self.holders.get(r, set()) for r in roles))
 
+    def stand_ins(self, **kwargs):
+        return {}
+
 
 def role_policy(tenant):
     return create_policy(
@@ -266,10 +270,11 @@ def role_policy(tenant):
     )
 
 
+@override_settings(FORTUNEX={"APPROVER_DIRECTORY": ""})
 def test_role_steps_need_the_role_directory(tenant, people, handler):
     role_policy(tenant)
     reset_approver_directory_cache()
-    with pytest.raises(services.ApproverDirectoryUnavailable):
+    with pytest.raises(ApproverDirectoryUnavailable):
         submit(tenant, people["maker"], doc_type="SALE_ORDER")
 
 

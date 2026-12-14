@@ -32,6 +32,21 @@ class ApproverDirectory(Protocol):
         attributes: Mapping[str, Any],
     ) -> Set[UUID]: ...
 
+    def stand_ins(
+        self,
+        *,
+        group_id: UUID,
+        company_id: UUID,
+        approvers: Set[UUID],
+        roles: tuple[str, ...],
+        scope: ApproverScope,
+        attributes: Mapping[str, Any],
+    ) -> Mapping[UUID, UUID]:
+        """Who stands in today, and for which of ``approvers``: ``{stand-in: approver}``.
+
+        ``roles`` is empty for a step that names a person instead of a role.
+        """
+
 
 @lru_cache(maxsize=1)
 def _load(path: str) -> ApproverDirectory | None:

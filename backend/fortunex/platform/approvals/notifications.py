@@ -6,6 +6,7 @@ transaction that published the event, so a rolled-back decision sends nothing.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
@@ -14,11 +15,13 @@ from zoneinfo import ZoneInfo
 
 from fortunex.platform.approvals.domain.rules import RequestStatus
 from fortunex.platform.approvals.events import (
+    ApprovalApproversAdded,
     ApprovalCompleted,
     ApprovalEscalated,
     ApprovalEvent,
     ApprovalReminderDue,
     ApprovalStepActivated,
+    StandIns,
 )
 from fortunex.platform.approvals.models import ApprovalRequest
 from fortunex.platform.identity.models import User
@@ -66,6 +69,7 @@ _DOC_LABELS = {
     "SALES_CONTRACT_REVISION": "Sales contract revision",
     "BOM": "BOM",
     "RMPO": "RMPO",
+    "USER_ROLE": "Role",
 }
 _OUTCOME = {
     RequestStatus.APPROVED.value: "approved",
@@ -99,51 +103,62 @@ def _common(event: ApprovalEvent) -> dict[str, Any]:
     }
 
 
-def on_step_activated(event: ApprovalStepActivated) -> None:
-    notify(
-        Message(
-            type_code=STEP_WAITING,
-            recipient_ids=event.approver_ids,
-            title=f"Approval needed: {doc_label(event.doc_type)} {event.subject_ref}",
-            body=(
-                f"{event.step_name} is waiting for your decision. "
-                f"Due {_when(event.due_at, event.request_id)}."
-            ),
-            dedupe_key=f"approval-step:{event.step_id}:waiting",
-            **_common(event),
-        )
+def _tell(recipient_ids: tuple[UUID, ...], stand_ins: StandIns, *, body: str, **message: Any) -> None:
+    """The message to the approvers; stand-ins also read for whom they decide."""
+    for_whom: dict[UUID, list[UUID]] = defaultdict(list)
+    for person, approver in stand_ins:
+        for_whom[approver].append(person)
+    own = set(recipient_ids) - {person for person, _ in stand_ins}
+    notify(Message(recipient_ids=tuple(sorted(own)), body=body, **message))
+    for approver, people in sorted(for_whom.items()):
+        text = f"{body}\n\nYou stand in for {_names([approver])}."
+        notify(Message(recipient_ids=tuple(people), body=text, **message))
+
+
+def on_step_activated(event: ApprovalStepActivated | ApprovalApproversAdded) -> None:
+    _tell(
+        event.approver_ids,
+        event.stand_ins,
+        type_code=STEP_WAITING,
+        title=f"Approval needed: {doc_label(event.doc_type)} {event.subject_ref}",
+        body=(
+            f"{event.step_name} is waiting for your decision. Due {_when(event.due_at, event.request_id)}."
+        ),
+        dedupe_key=f"approval-step:{event.step_id}:waiting",
+        **_common(event),
     )
 
 
 def on_reminder(event: ApprovalReminderDue) -> None:
-    notify(
-        Message(
-            type_code=REMINDER,
-            recipient_ids=event.approver_ids,
-            title=f"Approval due now: {doc_label(event.doc_type)} {event.subject_ref}",
-            body=(
-                f"{event.step_name} was due {_when(event.due_at, event.request_id)}. "
-                "If it is still pending next business day it escalates to Management."
-            ),
-            dedupe_key=f"approval-step:{event.step_id}:reminder",
-            **_common(event),
-        )
+    _tell(
+        event.approver_ids,
+        event.stand_ins,
+        type_code=REMINDER,
+        title=f"Approval due now: {doc_label(event.doc_type)} {event.subject_ref}",
+        body=(
+            f"{event.step_name} was due {_when(event.due_at, event.request_id)}. "
+            "If it is still pending next business day it escalates to Management."
+        ),
+        dedupe_key=f"approval-step:{event.step_id}:reminder",
+        **_common(event),
     )
 
 
 def on_escalated(event: ApprovalEscalated) -> None:
-    notify(
-        Message(
-            type_code=ESCALATED,
-            recipient_ids=event.escalated_to_ids,
-            title=f"Escalated to you: {doc_label(event.doc_type)} {event.subject_ref}",
-            body=(
-                f"{event.step_name} was due {_when(event.due_at, event.request_id)} and is still pending "
-                f"with {_names(event.original_approver_ids)}. You can now decide it."
-            ),
-            dedupe_key=f"approval-step:{event.step_id}:escalated",
-            **_common(event),
-        )
+    _tell(
+        event.escalated_to_ids,
+        event.stand_ins,
+        type_code=ESCALATED,
+        title=f"Escalated to you: {doc_label(event.doc_type)} {event.subject_ref}",
+        body=(
+            f"{event.step_name} was due {_when(event.due_at, event.request_id)} and is still pending "
+            f"with {_names(event.original_approver_ids)}. You can now decide it."
+            if event.original_approver_ids
+            else f"Nobody else can decide {event.step_name} at present. "
+            f"Due {_when(event.due_at, event.request_id)}."
+        ),
+        dedupe_key=f"approval-step:{event.step_id}:escalated",
+        **_common(event),
     )
 
 
@@ -172,6 +187,7 @@ def install() -> None:
     for kind in TYPES:
         register_type(kind)
     subscribe(ApprovalStepActivated, on_step_activated)
+    subscribe(ApprovalApproversAdded, on_step_activated)
     subscribe(ApprovalReminderDue, on_reminder)
     subscribe(ApprovalEscalated, on_escalated)
     subscribe(ApprovalCompleted, on_completed)

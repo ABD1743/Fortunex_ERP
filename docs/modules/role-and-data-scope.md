@@ -1,6 +1,6 @@
 # Role & Data Scope — design
 
-**Status:** Approved by the ERP lead on 13 December 2026 with the recommendations of [§15](#15-decisions-needed). **Steps 1 and 2 of [§14](#14-delivery) are built; steps 3–5 are not.** Roles, teams and data scope now decide every call. What is missing outside the local demo: approvers are not yet found by role (step 3), and roles are given with a command, not on a screen (step 4).
+**Status:** Approved by the ERP lead on 13 December 2026 with the recommendations of [§15](#15-decisions-needed). **Steps 1 to 3 of [§14](#14-delivery) are built; steps 4 and 5 are not.** Roles, teams and data scope decide every call, and approvers are found by role and team. What is missing: roles are given with a command, not on a screen (step 4).
 **Package:** `fortunex/platform/access/` · **Schemas:** `adm`, `core` · **Sprint 1 module 6**, tickets 1, 2 and the access part of 11
 
 This module decides **who may do what, in which company, on whose records**. It replaces two stand-ins: the permission checker that refuses everything (`DenyAllChecker`, replaced in step 2) and the empty `APPROVER_DIRECTORY` (step 3).
@@ -132,6 +132,7 @@ erDiagram
 | `core.document`, `ai.draft` | `business_team_id FK NULL`, INDEX (company_id, business_team_id, created_at DESC) | team scope of documents and drafts |
 | `core.document`, `ai.draft` | `customer_party_id uuid NULL` | customer scope, set when the buyer is matched |
 | `core.approval_step_approver` | `source` gains `DELEGATION`; `on_behalf_of_id FK adm.user NULL`, CHECK set exactly for `DELEGATION` | stand-ins, shown as "X for Y" |
+| `core.approval_step_approver` | `removed_at timestamptz NULL` | no longer an approver; the row stays as history |
 | `core.approval_action` | `on_behalf_of_id FK adm.user NULL` | the timeline keeps it for ever |
 
 ### Security in the database
@@ -336,6 +337,17 @@ The engine then removes inactive users, people without access to the company, an
 
 So the engine gets two changes: it **checks again at the decision** that the person still qualifies, and it **refreshes waiting steps** after an access change and in the existing 15-minute deadline job. If nobody qualifies any more, the step escalates at once instead of waiting unseen.
 
+### How it was built (step 3)
+
+* **Who may decide is worked out in one place**, `approvals/deciders.py`. Starting a step, refreshing it, escalating it and deciding it all ask the same function, so the list on screen and the check at the decision follow the same rules. The stored rows are for the inbox and history; they give no right by themselves.
+* **Own right before standing in.** Someone who is an approver and also a stand-in decides in their own right. A stand-in counts only for an approver who could decide this document, so the stand-in of the person who sent it gains nothing.
+* **One person, one approval.** Where a request needs different people, a stand-in counts as the person they stand in for too: nobody approves two steps by way of a colleague.
+* **A delegation without a role covers all the approver's approvals**, including steps that name them in person. "All approvals" and one role on the same day overlap, and so do "all companies" and one company.
+* **Refreshing.** A change of role or a delegation refreshes at once the waiting steps in the companies that the person making the change may enter. The 15-minute job refreshes every company, and catches what changes by date: a delegation that starts or ends, a role or a team membership that runs out.
+* **Nobody left:** the step goes to Management at once. If there is no Management user either, the administrators are told once, and the next Management user finds the step waiting.
+* **Submitting stays strict.** A document for which a step has no approver is refused when it is sent, with the name of the step. An order without a team is the usual case.
+* **`give_role`** asks Management for the seven powerful roles and gives the others at once. The person who gets the role can never decide it. Rejecting or returning refuses it; withdrawing or ending it cancels the request. The rules of §8.1 are checked when asking and again at the approval. `grant_role` stays for the owner's command of §8.3. The API and screens for giving roles come with step 4.
+
 ## 10. Application design
 
 ```
@@ -380,10 +392,11 @@ platform/access/
 | `GET /access/users/{id}/effective?company=` | What this person can do and see, and **which grant gives it** | `access.view` |
 | `GET /access/roles`, `POST`, `PATCH`, `PUT …/permissions`, `GET /access/permissions` | Roles and catalogue | `access.view` / `access.manage_roles` |
 | `GET /access/teams`, `POST`, `PATCH`, members and customers | Teams | signed in / `access.manage_teams` |
-| `GET /access/delegations`, `POST`, `POST …/{id}/revoke` | Own; others' with the permission | signed in / `access.manage_delegations` |
+| `GET /access/delegations` (`?open=true`), `POST`, `POST …/{id}/end` ✔ | Own; others' with the permission | signed in / `access.manage_delegations` |
+| `GET /access/delegations/options?delegator_id=&role=&company_id=` ✔ | What can be handed over, and to whom the rules allow it | signed in / `access.manage_delegations` |
 | `GET /access/review`, `GET /access/review/export` | Access review | `access.view` |
 
-Updates carry `row_version`; errors use the existing problem+json format. New codes: `role_conflict` (with the pair and reason), `self_access_change`, `last_administrator`, `grant_overlaps`, `service_account_role`, `delegate_not_eligible`.
+Updates carry `row_version`; errors use the existing problem+json format. New codes: `role_conflict` (with the pair and reason), `self_access_change`, `last_administrator`, `grant_overlaps`, `service_account_role`, `nothing_to_hand_over`, `delegation_overlaps`.
 
 ## 12. Screens
 
@@ -393,7 +406,7 @@ Administration area, list and record pages as elsewhere in the ERP:
 2. **Roles** — permissions grouped by module, sensitive ones marked; compare two roles; people holding the role.
 3. **Business teams** — members, customers, open records.
 4. **Access review** — §8.4.
-5. **My delegation** — for every approver, in the user menu: who, from, to, reason.
+5. **Stand-ins** ✔ (`/approvals/stand-in`) — in the user menu and on the Approvals page: who, from, to, which approvals, reason. HR and administrators choose the approver first.
 
 Menus, buttons and pages follow `/me`. A page opened without permission says which permission is missing and whom to ask.
 
@@ -411,15 +424,15 @@ Menus, buttons and pages follow `/me`. A page opened without permission says whi
 
 ## 14. Delivery
 
-Each step leaves `main` working. Until step 3 is complete, approvals that name a role find nobody outside the local demo.
+Each step leaves `main` working. Until step 4 is complete, roles and teams outside the local demo are given with `manage.py grant_role` and in the database.
 
 | Step | Content | Done when |
 |---|---|---|
 | 1 ✔ | `btree_gist` in Bicep, tables, RLS, trigger, catalogue, seeds for 18 roles and 7 teams, `sync_permissions`, `grant_role` | A first administrator exists in a fresh database |
 | 2 ✔ | Checker, `scoped()`, corrections of §10, `/me`, endpoint matrix | No endpoint reads across company or team |
-| 3 | Approver directory, delegation, engine changes of §9, `USER_ROLE` policy | All seeded policies find approvers; the revoked-role test passes |
+| 3 ✔ | Approver directory, delegation, engine changes of §9, `USER_ROLE` policy | All seeded policies find approvers; the revoked-role test passes |
 | 4 | Access API and screens, notifications, access review | An administrator sets up a merchant without IT help |
-| 5 | `localdemo/access.py` is deleted (the demo people already have real roles and teams since step 2; the file still finds approvers until step 3); user and team import with a dry run; developer guide | Demo script passes with seeded roles |
+| 5 | `localdemo/access.py` is deleted (✔, with step 3); user and team import with a dry run; developer guide | Demo script passes with seeded roles |
 
 Columns on existing tables come with the step that uses them: team and customer on `core.document` and `ai.draft` in step 2, delegation on the approval tables in step 3. Codes marked *(new)* in §5.1 are declared when the code first checks them, so a role never shows a switch that does nothing.
 

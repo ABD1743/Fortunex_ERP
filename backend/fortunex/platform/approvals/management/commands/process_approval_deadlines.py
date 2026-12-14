@@ -1,4 +1,7 @@
-"""Send approval reminders and escalations that are due (SOP rule R41).
+"""Keep waiting approvals moving: who may decide them, reminders and escalations (SOP rule R41).
+
+Roles, team memberships and stand-ins start and end by date, so each run first looks again at who
+may decide every waiting step.
 
 Scheduled every 15 minutes (Container Apps job, owner database role). Idempotent: a reminder or
 escalation is sent at most once per step, and concurrent runs skip rows another run holds.
@@ -23,7 +26,7 @@ class Command(BaseCommand):
         with use_context(ctx):
             result = services.process_deadlines(batch=batch)
         self.stdout.write(
-            f"reminded={result.reminded} escalated={result.escalated} "
+            f"refreshed={result.refreshed} reminded={result.reminded} escalated={result.escalated} "
             f"escalation_failed={result.escalation_failed} errors={result.errors}"
         )
         if result.errors:

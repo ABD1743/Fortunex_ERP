@@ -21,19 +21,23 @@ on_approval_completed() ◄── APPROVED / REJECTED / RETURNED / CANCELLED  �
 
 * **Policies** (`core.approval_policy` + steps) are group configuration, seeded from the ERP Entry SOP by `manage.py seed_approval_policies`. The highest-priority active policy whose `condition` matches the request attributes is used, e.g. `{"order_type": "CMPT"}`.
 * **Steps are copied into the request** at submission, so editing a policy never changes a document already waiting.
-* **Approvers are resolved when a step starts** and stored in `core.approval_step_approver`. Escalation adds the escalation approvers to the same step; they can then decide it.
+* **Approvers are found by role and team** through the `ApproverDirectory`, together with their stand-ins, and stored in `core.approval_step_approver` for the inbox. Escalation adds the escalation approvers to the same step; they can then decide it.
+* **The right to decide is checked again at the decision**, not read from the stored rows. A role, team or delegation that changes also refreshes the waiting steps (`services.refresh_approvers`, and the 15-minute job for changes by date). Former approvers are marked `removed_at`; the timeline shows "Approvers changed".
+* **If nobody is left**, the step escalates at once. If the escalation role has nobody either, `ApprovalUnattended` is published and the administrators are told.
 * **Deadlines use business days** of the policy's office calendar (Dhaka: Fri–Sat weekend, holidays from `core.business_holiday`, day ends 18:00 local). `due_business_days = 0` means the same day; `escalate_after_business_days = 1` means the next day.
 
 ## Rules the engine enforces
 
 | Rule | Where |
 |---|---|
-| Maker ≠ checker: the requester is never an approver, not even through escalation or a role they hold | `services._assigned_approvers`, `decide` |
-| One person cannot decide two steps of one request (policy flag `require_distinct_approvers`, default on) | `decide` |
+| Maker ≠ checker: the requester is never an approver, not even through escalation or a role they hold | `deciders.never_decide` |
+| The person a request is about cannot decide it either (attribute `beneficiary_user_id`, used for roles) | `deciders.never_decide` |
+| One person cannot decide two steps of one request, nor through a stand-in (policy flag `require_distinct_approvers`, default on) | `decide` |
+| A stand-in decides only what the approver could decide; the timeline keeps both names | `deciders.deciders_of` |
 | At most one pending request per document | partial unique index + `ApprovalAlreadyPending` |
 | Reject and return need a reason | `decide`, the web dialog |
 | A stale screen cannot decide: every decision sends the request `row_version` | `decide` → 409 `concurrency_conflict` |
-| Approvers must be active and have access to the document's company | `services._eligible` |
+| Approvers must be active and have access to the document's company | `deciders.eligible` |
 | Requests are visible only within the user's companies (RLS), and only to the requester and approvers unless the user holds `approvals.view_all` | migration 0002, `selectors.visible_requests` |
 | The timeline (`core.approval_action`) cannot be edited or deleted | database trigger |
 
@@ -101,16 +105,16 @@ Errors are RFC 9457 problems with stable codes: `maker_cannot_approve`, `not_an_
 * **Approval record** (`/approvals/{id}`): document header, steps with approvers and deadlines, history, and Approve / Reject / Return / Withdraw commands. Reject and return require a reason. If someone else acted first, the page reloads the latest version and says so.
 * **Administration → Approval policies**: the SOP policies, read-only until role management lands.
 
-## Dependencies that arrive with later Sprint 1 modules
+## Dependencies supplied by other modules
 
 | Seam | Today | Supplied by |
 |---|---|---|
-| `ApproverDirectory` (`settings.FORTUNEX["APPROVER_DIRECTORY"]`): who holds a role in a team, company or group | Not configured. `USER` steps work; `ROLE` steps, including the seeded SOP policies, fail with `approver_directory_unavailable` | Role & Data Scope module |
-| Permission checker (`shared_kernel.application.authorization`) | Denies everything, so policy and holiday writes are closed and `approvals.view_all` is off | Role & Data Scope module |
-| Event subscribers | None. Events are published, and nobody is e-mailed yet | Notification Framework |
+| `ApproverDirectory` (`settings.FORTUNEX["APPROVER_DIRECTORY"]`): who holds a role in a team, company or group | Supplied: `access.directory.AccessApproverDirectory`, see [Role & Data Scope §9](role-and-data-scope.md#9-approvals) | Role & Data Scope module (step 3) |
+| Permission checker (`shared_kernel.application.authorization`) | Supplied | Role & Data Scope module (step 2) |
+| Event subscribers | Supplied | [Notification Framework](notification-framework.md) |
 
 ## Operations
 
-* `manage.py process_approval_deadlines` runs every 15 minutes as the Container Apps job `caj-<env>-approval-deadlines`. It is idempotent: each reminder and escalation is sent once, and concurrent runs skip rows another run has locked. A run with errors exits non-zero, so it shows as failed in Azure Monitor.
+* `manage.py process_approval_deadlines` runs every 15 minutes as the Container Apps job `caj-<env>-approval-deadlines`. It first refreshes the approvers of all waiting steps, then reminds and escalates. It is idempotent: each reminder and escalation is sent once, and concurrent runs skip rows another run has locked. A run with errors exits non-zero, so it shows as failed in Azure Monitor.
 * `manage.py seed_approval_policies` runs in the pre-deploy migrate job. It creates missing SOP policies and never overwrites an edited one unless `--reset` is given.
 * Settings: `BUSINESS_DAY_END` (default `18:00`), `APPROVER_DIRECTORY`, `APPROVAL_DEADLINE_BATCH` (default 500).

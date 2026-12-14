@@ -13,6 +13,8 @@ SUBJECT_TYPE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 ATTRIBUTE_KEY = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
 MAX_STEPS = 10
 MAX_BUSINESS_DAYS = 30
+#: Request attribute naming the person who gains from the approval. They never decide it.
+BENEFICIARY_ATTRIBUTE = "beneficiary_user_id"
 
 
 class RequestStatus(StrEnum):
@@ -50,6 +52,7 @@ class ApproverScope(StrEnum):
 class ApproverSource(StrEnum):
     ASSIGNED = "ASSIGNED"
     ESCALATION = "ESCALATION"
+    DELEGATION = "DELEGATION"  # stands in for an approver who is away
 
 
 class Decision(StrEnum):
@@ -67,6 +70,7 @@ class ActionType(StrEnum):
     REMINDED = "REMINDED"
     ESCALATED = "ESCALATED"
     ESCALATION_FAILED = "ESCALATION_FAILED"
+    APPROVERS_CHANGED = "APPROVERS_CHANGED"  # roles, teams or stand-ins changed while waiting
 
 
 DECISION_STEP_STATUS: Mapping[Decision, StepStatus] = {

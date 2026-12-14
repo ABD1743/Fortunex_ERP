@@ -318,7 +318,8 @@ class ApprovalStep(CompanyScopedModel):
 
 
 class ApprovalStepApprover(CompanyScopedModel):
-    """Who may decide a step: resolved at activation, extended by escalation."""
+    """Who may decide a step: resolved at activation, extended by escalation, and kept up to date
+    while the step waits. Someone who no longer may is marked (``removed_at``), never deleted."""
 
     step = models.ForeignKey(
         ApprovalStep, on_delete=models.PROTECT, related_name="approvers", db_column="step_id"
@@ -327,6 +328,15 @@ class ApprovalStepApprover(CompanyScopedModel):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+", db_column="user_id"
     )
     source = models.CharField(max_length=12, choices=APPROVER_SOURCE_CHOICES)
+    on_behalf_of = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_column="on_behalf_of_id",
+    )
+    removed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = schema_table("core", "approval_step_approver")
@@ -334,6 +344,11 @@ class ApprovalStepApprover(CompanyScopedModel):
             models.UniqueConstraint("step", "user", name="approval_step_approver_uq"),
             models.CheckConstraint(
                 condition=_in("source", ApproverSource), name="approval_step_approver_src_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(source=ApproverSource.DELEGATION.value, on_behalf_of__isnull=False)
+                | (~Q(source=ApproverSource.DELEGATION.value) & Q(on_behalf_of__isnull=True)),
+                name="approval_step_approver_for_chk",
             ),
         ]
         indexes = [models.Index(fields=["user", "step"], name="approval_step_approver_user_ix")]
@@ -362,6 +377,15 @@ class ApprovalAction(CompanyScopedModel):
         blank=True,
         related_name="+",
         db_column="actor_id",
+    )
+    on_behalf_of = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        db_column="on_behalf_of_id",
+        help_text="The approver for whom the actor stood in",
     )
     comment = models.TextField(blank=True, default="")
     occurred_at = models.DateTimeField(default=timezone.now)

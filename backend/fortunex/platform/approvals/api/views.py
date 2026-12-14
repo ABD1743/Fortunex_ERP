@@ -125,7 +125,9 @@ class ApprovalRequestViewSet(viewsets.ReadOnlyModelViewSet):
         if box == "submitted":
             qs = qs.filter(requested_by_id=_user_id())
         elif box == "handled":
-            qs = qs.filter(steps__approvers__user_id=_user_id()).distinct()
+            qs = qs.filter(
+                steps__approvers__user_id=_user_id(), steps__approvers__removed_at__isnull=True
+            ).distinct()
         status_value = params.get("status")
         if status_value:
             if status_value not in RequestStatus.__members__:

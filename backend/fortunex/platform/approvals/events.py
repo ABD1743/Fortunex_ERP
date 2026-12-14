@@ -20,6 +20,10 @@ class ApprovalEvent(DomainEvent):
     subject_path: str
 
 
+#: (stand-in, approver they stand in for)
+StandIns = tuple[tuple[UUID, UUID], ...]
+
+
 @dataclass(frozen=True, kw_only=True)
 class ApprovalStepActivated(ApprovalEvent):
     """A step is waiting for a decision: tell its approvers (in-app + e-mail)."""
@@ -27,8 +31,29 @@ class ApprovalStepActivated(ApprovalEvent):
     step_id: UUID
     step_no: int
     step_name: str
-    approver_ids: tuple[UUID, ...]
+    approver_ids: tuple[UUID, ...]  # with the stand-ins
+    stand_ins: StandIns = ()
     due_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class ApprovalApproversAdded(ApprovalEvent):
+    """Roles, teams or stand-ins changed while the step waited: these people may now decide it."""
+
+    step_id: UUID
+    step_name: str
+    approver_ids: tuple[UUID, ...]
+    stand_ins: StandIns = ()
+    due_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class ApprovalUnattended(ApprovalEvent):
+    """Nobody can decide the step, not even after escalation: an administrator has to act."""
+
+    step_id: UUID
+    step_name: str
+    roles: tuple[str, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -38,16 +63,19 @@ class ApprovalReminderDue(ApprovalEvent):
     step_id: UUID
     step_name: str
     approver_ids: tuple[UUID, ...]
+    stand_ins: StandIns = ()
     due_at: datetime
 
 
 @dataclass(frozen=True, kw_only=True)
 class ApprovalEscalated(ApprovalEvent):
-    """Still pending the next business day: escalated, normally to Management (R41)."""
+    """Still pending the next business day: escalated, normally to Management (R41). Also at once,
+    without original approvers, when nobody holds the approver's role any more."""
 
     step_id: UUID
     step_name: str
     escalated_to_ids: tuple[UUID, ...]
+    stand_ins: StandIns = ()
     original_approver_ids: tuple[UUID, ...]
     due_at: datetime
 

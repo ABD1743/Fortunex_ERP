@@ -39,7 +39,9 @@ export interface ApprovalRequestSummary {
 
 export interface ApprovalStepApprover {
   user: UserRef | null;
-  source: "ASSIGNED" | "ESCALATION";
+  source: "ASSIGNED" | "ESCALATION" | "DELEGATION";
+  /** The approver this person stands in for. */
+  on_behalf_of: UserRef | null;
   created_at: string;
 }
 
@@ -65,8 +67,9 @@ export interface ApprovalStep {
 
 export interface ApprovalTimelineEntry {
   id: string;
-  action: "SUBMITTED" | "APPROVED" | "REJECTED" | "RETURNED" | "CANCELLED" | "REMINDED" | "ESCALATED" | "ESCALATION_FAILED";
+  action: "SUBMITTED" | "APPROVED" | "REJECTED" | "RETURNED" | "CANCELLED" | "REMINDED" | "ESCALATED" | "ESCALATION_FAILED" | "APPROVERS_CHANGED";
   actor: UserRef | null;
+  on_behalf_of: UserRef | null;
   step_no: number | null;
   comment: string;
   occurred_at: string;
@@ -88,6 +91,8 @@ export interface InboxItem {
   escalate_at: string | null;
   is_overdue: boolean;
   is_escalated: boolean;
+  /** Name of the approver I stand in for; null when I approve in my own right. */
+  on_behalf_of: string | null;
   request: ApprovalRequestSummary;
 }
 

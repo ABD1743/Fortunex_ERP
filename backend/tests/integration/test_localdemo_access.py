@@ -8,12 +8,12 @@ from django.core.management.base import CommandError
 from django.db import connection
 
 from fortunex.platform.access import seed
+from fortunex.platform.access.directory import AccessApproverDirectory
 from fortunex.platform.access.models import BusinessTeam, UserRole
 from fortunex.platform.approvals.domain.rules import ApproverScope
 from fortunex.platform.identity.models import User, UserCompanyAccess
 from fortunex.shared_kernel.application.authorization import has_permission, record_scope
 from fortunex.shared_kernel.application.context import RequestContext
-from localdemo.access import DemoApproverDirectory
 from localdemo.management.commands.prepare_local_demo import Command
 from localdemo.people import PEOPLE
 
@@ -58,8 +58,10 @@ def test_people_get_their_real_role_and_team_once(tenant, demo_users, bootstrapp
     assert record_scope(ctx("it.admin"), "ai.view_drafts", company_id=fx).is_empty
 
 
-def test_approvers_are_the_people_with_the_role(tenant, demo_users):
-    found = DemoApproverDirectory().users_with_roles(
+def test_approvers_are_the_people_with_the_role(tenant, demo_users, bootstrapped):
+    for person in PEOPLE:
+        Command._access(person)
+    found = AccessApproverDirectory().users_with_roles(
         group_id=tenant["group"].pk,
         company_id=tenant["fx"].pk,
         roles=("COMMERCIAL_HEAD",),

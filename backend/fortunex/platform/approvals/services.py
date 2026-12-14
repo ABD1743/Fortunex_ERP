@@ -6,7 +6,9 @@ Entry points used by business modules and the API:
 * :func:`decide`            — approve, reject or return the current step
 * :func:`withdraw`          — the requester takes a pending request back
 * :func:`cancel_for_subject` — the owning module cancels (document deleted / superseded)
-* :func:`process_deadlines` — reminders and escalations (scheduled job, rule R41)
+* :func:`refresh_approvers` — after roles, teams or stand-ins changed: who may decide what waits
+* :func:`process_deadlines` — the same for every waiting step, then reminders and escalations
+  (scheduled job, rule R41)
 
 Every function runs in one transaction. Subject handlers and event subscribers run inside it,
 so a document's status, the approval record, its audit rows and the notification outbox are
@@ -16,7 +18,7 @@ committed together or not at all.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -24,9 +26,11 @@ from uuid import UUID
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from fortunex.platform.approvals import events, registry
+from fortunex.platform.approvals.deciders import Decider, Deciders, deciders_of
 from fortunex.platform.approvals.domain.rules import (
     COMMENT_REQUIRED,
     DECISION_ACTION,
@@ -34,9 +38,7 @@ from fortunex.platform.approvals.domain.rules import (
     DOC_TYPE_CODE,
     TERMINAL_DECISIONS,
     ActionType,
-    ApproverScope,
     ApproverSource,
-    ApproverType,
     Decision,
     RequestStatus,
     StepStatus,
@@ -50,8 +52,7 @@ from fortunex.platform.approvals.models import (
     ApprovalStep,
     ApprovalStepApprover,
 )
-from fortunex.platform.approvals.ports import get_approver_directory
-from fortunex.platform.identity.models import UserCompanyAccess
+from fortunex.platform.identity.models import User
 from fortunex.platform.tenancy.calendar import calendar_for
 from fortunex.platform.tenancy.models import Company
 from fortunex.shared_kernel.application.context import RequestContext, current_context
@@ -70,6 +71,7 @@ from fortunex.shared_kernel.domain.errors import (
 logger = logging.getLogger(__name__)
 
 MAX_COMMENT = 2000
+NOBODY_LEFT = "Nobody holds the approver role of this step any more, so it was escalated at once."
 
 
 # --- errors -----------------------------------------------------------------------------------------
@@ -86,14 +88,6 @@ class ApprovalAlreadyPending(BusinessRuleViolation):
 class NoEligibleApprover(BusinessRuleViolation):
     code = "no_eligible_approver"
     default_message = "Nobody can approve this step. Ask the ERP administrator to check the approvers."
-
-
-class ApproverDirectoryUnavailable(BusinessRuleViolation):
-    code = "approver_directory_unavailable"
-    default_message = (
-        "Approvers by role cannot be found yet: role management is not active. "
-        "Use a policy step assigned to a named user."
-    )
 
 
 class MakerCannotApprove(AccessDenied):
@@ -132,7 +126,14 @@ class SubmitApproval:
 
 
 @dataclass(slots=True)
+class RefreshResult:
+    changed: int = 0
+    errors: int = 0
+
+
+@dataclass(slots=True)
 class DeadlineRunResult:
+    refreshed: int = 0
     reminded: int = 0
     escalated: int = 0
     escalation_failed: int = 0
@@ -191,74 +192,62 @@ def _calendar(request: ApprovalRequest, company: Company, moment: datetime) -> B
     )
 
 
-def _eligible(user_ids: Iterable[UUID], company_id: UUID, exclude: Iterable[UUID] = ()) -> list[UUID]:
-    """Active users with valid access to the company today, minus ``exclude``."""
-    wanted = set(user_ids) - set(exclude)
-    if not wanted:
-        return []
-    today = timezone.localdate()
-    found = (
-        UserCompanyAccess.objects.filter(
-            user_id__in=wanted, company_id=company_id, user__is_active=True, valid_from__lte=today
+def _missing(step: ApprovalStep) -> NoEligibleApprover:
+    return NoEligibleApprover(details={"step": [f"Step {step.step_no} ({step.name}) has no approver."]})
+
+
+@dataclass(slots=True)
+class _Change:
+    """What a fresh look at who may decide changed for a waiting step."""
+
+    added: Deciders = field(default_factory=dict)
+    removed: list[UUID] = field(default_factory=list)
+
+
+def _store_deciders(step: ApprovalStep, wanted: Deciders, now: datetime) -> _Change:
+    change = _Change()
+    rows = {row.user_id: row for row in step.approvers.all()}
+    for user_id, row in rows.items():
+        decider = wanted.get(user_id)
+        if decider is None:
+            if row.removed_at is None:
+                row.removed_at = now
+                row.save()
+                change.removed.append(user_id)
+            continue
+        as_stored = (row.source, row.on_behalf_of_id)
+        if row.removed_at is None and as_stored == (decider.source.value, decider.on_behalf_of):
+            continue
+        if row.removed_at is not None:
+            change.added[user_id] = decider
+        row.source, row.on_behalf_of_id, row.removed_at = decider.source.value, decider.on_behalf_of, None
+        row.save()
+    for user_id in sorted(set(wanted) - set(rows)):
+        change.added[user_id] = wanted[user_id]
+        ApprovalStepApprover.objects.create(
+            company_id=step.company_id,
+            step=step,
+            user_id=user_id,
+            source=wanted[user_id].source.value,
+            on_behalf_of_id=wanted[user_id].on_behalf_of,
         )
-        .exclude(valid_to__lt=today)
-        .values_list("user_id", flat=True)
-    )
-    return sorted(set(found))
+    return change
 
 
-def _candidates(
-    request: ApprovalRequest,
-    *,
-    approver_type: str,
-    roles: Iterable[str],
-    scope: str,
-    user_id: UUID | None,
-    group_id: UUID,
-) -> set[UUID]:
-    if approver_type == ApproverType.USER.value:
-        return {user_id} if user_id else set()
-    directory = get_approver_directory()
-    if directory is None:
-        raise ApproverDirectoryUnavailable()
-    return set(
-        directory.users_with_roles(
-            group_id=group_id,
-            company_id=request.company_id,
-            roles=tuple(roles),
-            scope=ApproverScope(scope),
-            attributes=request.attributes or {},
-        )
-    )
+def _stand_ins(deciders: Deciders) -> events.StandIns:
+    return tuple((u, d.on_behalf_of) for u, d in sorted(deciders.items()) if d.on_behalf_of is not None)
 
 
-def _assigned_approvers(request: ApprovalRequest, step: ApprovalStep, group_id: UUID) -> list[UUID]:
-    candidates = _candidates(
-        request,
-        approver_type=step.approver_type,
-        roles=step.approver_roles,
-        scope=step.approver_scope,
-        user_id=step.approver_user_id,
-        group_id=group_id,
-    )
-    return _eligible(candidates, request.company_id, exclude=[request.requested_by_id])
-
-
-def _escalation_approvers(request: ApprovalRequest, step: ApprovalStep, group_id: UUID) -> list[UUID]:
-    candidates: set[UUID] = set()
-    if step.escalate_to_roles:
-        candidates |= _candidates(
-            request,
-            approver_type=ApproverType.ROLE.value,
-            roles=step.escalate_to_roles,
-            scope=step.escalate_scope,
-            user_id=None,
-            group_id=group_id,
-        )
-    if step.escalate_to_user_id:
-        candidates.add(step.escalate_to_user_id)
-    existing = step.approvers.values_list("user_id", flat=True)
-    return _eligible(candidates, request.company_id, exclude=[request.requested_by_id, *existing])
+def _in_words(change: _Change) -> str:
+    """For the history, which is kept for ever: "Added: A (for B). Removed: C."."""
+    people = {*change.added, *change.removed, *(d.on_behalf_of for d in change.added.values())}
+    names = dict(User.objects.filter(pk__in=people - {None}).values_list("pk", "display_name"))
+    added = [
+        f"{names[u]} (for {names[d.on_behalf_of]})" if d.on_behalf_of else names[u]
+        for u, d in change.added.items()
+    ]
+    parts = [("Added", sorted(added)), ("Removed", sorted(names[u] for u in change.removed))]
+    return " ".join(f"{label}: {', '.join(who)}." for label, who in parts if who)
 
 
 def _record(
@@ -267,6 +256,7 @@ def _record(
     *,
     step: ApprovalStep | None = None,
     actor_id: UUID | None = None,
+    on_behalf_of: UUID | None = None,
     comment: str = "",
     at: datetime | None = None,
 ) -> None:
@@ -276,6 +266,7 @@ def _record(
         step=step,
         action=action.value,
         actor_id=actor_id,
+        on_behalf_of_id=on_behalf_of,
         comment=comment,
         occurred_at=at or timezone.now(),
     )
@@ -296,12 +287,17 @@ def _base_event(request: ApprovalRequest) -> dict[str, Any]:
 def _activate(
     request: ApprovalRequest,
     step: ApprovalStep,
-    approver_ids: list[UUID],
+    deciders: Deciders,
     calendar: BusinessCalendar,
     now: datetime,
 ) -> None:
-    if not approver_ids:
-        raise NoEligibleApprover(details={"step": [f"Step {step.step_no} ({step.name}) has no approver."]})
+    if not deciders and step.has_escalation:
+        # The role lost its last holder since the request was sent: do not wait for a deadline
+        # that nobody can meet.
+        step.escalated_at = now
+        deciders = deciders_of(request, step)
+    if not deciders:
+        raise _missing(step)
     step.status = StepStatus.PENDING.value
     step.activated_at = now
     step.due_at = calendar.deadline(now, step.due_business_days)
@@ -311,10 +307,9 @@ def _activate(
         else None
     )
     step.save()
-    for user_id in approver_ids:
-        ApprovalStepApprover.objects.create(
-            company_id=request.company_id, step=step, user_id=user_id, source=ApproverSource.ASSIGNED.value
-        )
+    _store_deciders(step, deciders, now)
+    if step.escalated_at is not None:
+        _record(request, ActionType.ESCALATED, step=step, comment=NOBODY_LEFT, at=now)
     request.current_step_no = step.step_no
     publish(
         events.ApprovalStepActivated(
@@ -322,7 +317,8 @@ def _activate(
             step_id=step.pk,
             step_no=step.step_no,
             step_name=step.name,
-            approver_ids=tuple(approver_ids),
+            approver_ids=tuple(sorted(deciders)),
+            stand_ins=_stand_ins(deciders),
             due_at=_due_at(step),
         )
     )
@@ -447,7 +443,7 @@ def submit(cmd: SubmitApproval) -> ApprovalRequest:
             steps.append(step)
 
         # Fail now, not halfway through, if any step would have nobody to approve it.
-        resolved = {s.step_no: _assigned_approvers(request, s, company.group_id) for s in steps}
+        resolved = {s.step_no: deciders_of(request, s) for s in steps}
         missing = [f"Step {s.step_no} ({s.name})" for s in steps if not resolved[s.step_no]]
         if missing:
             raise NoEligibleApprover(details={"steps": missing})
@@ -456,6 +452,19 @@ def submit(cmd: SubmitApproval) -> ApprovalRequest:
         _activate(request, steps[0], resolved[steps[0].step_no], calendar, now)
         request.save()
     return request
+
+
+def _live(step: ApprovalStep) -> QuerySet[ApprovalStepApprover]:
+    return step.approvers.filter(removed_at__isnull=True)
+
+
+def _decided_before(request: ApprovalRequest, people: set[UUID]) -> bool:
+    """One of them approved an earlier step, in person or through a stand-in."""
+    return (
+        ApprovalAction.objects.filter(request=request, action=ActionType.APPROVED.value)
+        .filter(Q(actor_id__in=people) | Q(on_behalf_of_id__in=people))
+        .exists()
+    )
 
 
 def decide(
@@ -478,23 +487,32 @@ def decide(
         )
         if step is None:  # cannot happen while the request is PENDING; guard against bad data
             raise InvalidStateTransition("This request has no step waiting for a decision.")
-        if not step.approvers.filter(user_id=user_id).exists():
+        # Judged now, not when the step started: a role, team or stand-in may have ended since.
+        me = deciders_of(request, step).get(user_id)
+        if me is None:
             raise NotAnApprover()
-        if (
-            request.policy.require_distinct_approvers
-            and ApprovalStep.objects.filter(request=request, decided_by_id=user_id)
-            .exclude(pk=step.pk)
-            .exists()
+        if request.policy.require_distinct_approvers and _decided_before(
+            request, {user_id} if me.on_behalf_of is None else {user_id, me.on_behalf_of}
         ):
             raise DistinctApproverRequired()
 
         now = timezone.now()
+        kept = {row.user_id: Decider(ApproverSource(row.source), row.on_behalf_of_id) for row in _live(step)}
+        _store_deciders(step, {**kept, user_id: me}, now)  # the record shows in whose right
         step.status = DECISION_STEP_STATUS[decision].value
         step.decided_by_id = user_id
         step.decided_at = now
         step.decision_comment = text
         step.save()
-        _record(request, DECISION_ACTION[decision], step=step, actor_id=user_id, comment=text, at=now)
+        _record(
+            request,
+            DECISION_ACTION[decision],
+            step=step,
+            actor_id=user_id,
+            on_behalf_of=me.on_behalf_of,
+            comment=text,
+            at=now,
+        )
 
         if decision in TERMINAL_DECISIONS:
             _complete(request, TERMINAL_DECISIONS[decision], now, decided_by=user_id, comment=text)
@@ -507,9 +525,9 @@ def decide(
             _complete(request, RequestStatus.APPROVED, now, decided_by=user_id, comment=text)
             return request
 
-        group_id = request.company.group_id
-        approvers = _assigned_approvers(request, following, group_id)
-        _activate(request, following, approvers, _calendar(request, request.company, now), now)
+        _activate(
+            request, following, deciders_of(request, following), _calendar(request, request.company, now), now
+        )
         request.save()
     return request
 
@@ -555,6 +573,83 @@ def cancel_for_subject(subject_type: str, subject_id: UUID, *, reason: str) -> A
     return request
 
 
+# --- changes of access while a step waits -----------------------------------------------------------
+def refresh_approvers(
+    *, roles: Collection[str] = (), people: Collection[UUID] = (), now: datetime | None = None
+) -> RefreshResult:
+    """Look again at who may decide the waiting steps of these roles and people.
+
+    Called in the transaction that changed the access, so a new Business Head finds the orders that
+    wait, at once. It reaches the companies this caller may enter; the scheduled job looks at every
+    waiting step within minutes, and :func:`decide` checks again in any case.
+    """
+    if not roles and not people:
+        return RefreshResult()
+    concerned = Q(approvers__user_id__in=people, approvers__removed_at__isnull=True) | Q(
+        approver_user_id__in=people
+    )
+    if roles:
+        concerned |= Q(approver_roles__overlap=list(roles)) | Q(escalate_to_roles__overlap=list(roles))
+    waiting = ApprovalStep.objects.filter(concerned, status=StepStatus.PENDING.value)
+    return _refresh(list(waiting.values_list("pk", flat=True).distinct()), now or timezone.now())
+
+
+def _refresh(step_ids: Iterable[UUID], now: datetime) -> RefreshResult:
+    result = RefreshResult()
+    for step_id in step_ids:
+        try:
+            if _refresh_step(step_id, now):
+                result.changed += 1
+        except Exception:  # one broken request must not keep the others from their approvers
+            result.errors += 1
+            logger.exception("Approvers could not be refreshed", extra={"step_id": str(step_id)})
+    return result
+
+
+def _refresh_step(step_id: UUID, now: datetime) -> bool:
+    with transaction.atomic():
+        step = _lock_due_step(step_id)
+        if step is None:
+            return False  # decided, or being decided, at this moment
+        request = step.request
+        wanted = deciders_of(request, step)
+        change = _store_deciders(step, wanted, now)
+        if change.added or change.removed:
+            _record(request, ActionType.APPROVERS_CHANGED, step=step, comment=_in_words(change), at=now)
+        if not wanted and step.has_escalation and step.escalated_at is None:
+            _escalate_step(step, now, original=())
+            return True
+        if not wanted and change.removed:
+            _unattended(request, step)
+        if change.added:
+            publish(
+                events.ApprovalApproversAdded(
+                    **_base_event(request),
+                    step_id=step.pk,
+                    step_name=step.name,
+                    approver_ids=tuple(sorted(change.added)),
+                    stand_ins=_stand_ins(change.added),
+                    due_at=_due_at(step),
+                )
+            )
+        return bool(change.added or change.removed)
+
+
+def _unattended(request: ApprovalRequest, step: ApprovalStep) -> None:
+    logger.error(
+        "Nobody can decide an approval step",
+        extra={"request_id": str(request.pk), "step_id": str(step.pk)},
+    )
+    publish(
+        events.ApprovalUnattended(
+            **_base_event(request),
+            step_id=step.pk,
+            step_name=step.name,
+            roles=tuple(dict.fromkeys([*step.approver_roles, *step.escalate_to_roles])),
+        )
+    )
+
+
 # --- deadlines (rule R41) ---------------------------------------------------------------------------
 def process_deadlines(*, now: datetime | None = None, batch: int | None = None) -> DeadlineRunResult:
     """Send due reminders and escalations. Safe to run concurrently and repeatedly.
@@ -565,6 +660,12 @@ def process_deadlines(*, now: datetime | None = None, batch: int | None = None) 
     now = now or timezone.now()
     limit = batch or settings.FORTUNEX.get("APPROVAL_DEADLINE_BATCH", 500)
     result = DeadlineRunResult()
+
+    # First who may decide, so that reminders go to the right people. A role, a membership or a
+    # stand-in also starts and ends by its date, without anyone changing anything that day.
+    waiting = ApprovalStep.objects.filter(status=StepStatus.PENDING.value).order_by("due_at")
+    refreshed = _refresh(list(waiting.values_list("pk", flat=True)), now)
+    result.refreshed, result.errors = refreshed.changed, refreshed.errors
 
     pending = ApprovalStep.objects.filter(status=StepStatus.PENDING.value)
     reminder_ids = list(
@@ -623,12 +724,14 @@ def _send_reminder(step_id: UUID, now: datetime) -> bool:
         step.save()
         request = step.request
         _record(request, ActionType.REMINDED, step=step, at=now)
+        approvers = {r.user_id: r.on_behalf_of_id for r in _live(step)}
         publish(
             events.ApprovalReminderDue(
                 **_base_event(request),
                 step_id=step.pk,
                 step_name=step.name,
-                approver_ids=tuple(step.approvers.values_list("user_id", flat=True)),
+                approver_ids=tuple(sorted(approvers)),
+                stand_ins=tuple((u, a) for u, a in sorted(approvers.items()) if a is not None),
                 due_at=_due_at(step),
             )
         )
@@ -641,45 +744,47 @@ def _escalate(step_id: UUID, now: datetime) -> bool | None:
         step = _lock_due_step(step_id)
         if step is None or step.escalated_at is not None:
             return None
-        request = step.request
-        original = tuple(step.approvers.values_list("user_id", flat=True))
-        try:
-            targets = _escalation_approvers(request, step, request.company.group_id)
-        except ApproverDirectoryUnavailable as exc:
-            targets, reason = [], exc.message
-        else:
-            reason = "Nobody eligible to escalate to."
-        step.escalated_at = now
-        step.save()
-        if not targets:
-            logger.error(
-                "Approval escalation found no target",
-                extra={"request_id": str(request.pk), "step_id": str(step.pk), "reason": reason},
-            )
-            _record(request, ActionType.ESCALATION_FAILED, step=step, comment=reason, at=now)
-            return False
-        for user_id in targets:
-            ApprovalStepApprover.objects.create(
-                company_id=request.company_id,
-                step=step,
-                user_id=user_id,
-                source=ApproverSource.ESCALATION.value,
-            )
+        return _escalate_step(step, now, original=tuple(_live(step).values_list("user_id", flat=True)))
+
+
+def _escalate_step(step: ApprovalStep, now: datetime, *, original: tuple[UUID, ...]) -> bool:
+    """Let the escalation approvers decide too. Without ``original`` nobody else is left."""
+    request = step.request
+    step.escalated_at = now
+    step.save()
+    wanted = deciders_of(request, step)
+    targets = _store_deciders(step, wanted, now).added
+    if not targets:
+        logger.error(
+            "Approval escalation found no target",
+            extra={"request_id": str(request.pk), "step_id": str(step.pk)},
+        )
         _record(
             request,
-            ActionType.ESCALATED,
+            ActionType.ESCALATION_FAILED,
             step=step,
-            comment=f"Escalated to {len(targets)} approver(s).",
+            comment="Nobody eligible to escalate to.",
             at=now,
         )
-        publish(
-            events.ApprovalEscalated(
-                **_base_event(request),
-                step_id=step.pk,
-                step_name=step.name,
-                escalated_to_ids=tuple(targets),
-                original_approver_ids=original,
-                due_at=_due_at(step),
-            )
+        if not wanted:
+            _unattended(request, step)
+        return False
+    _record(
+        request,
+        ActionType.ESCALATED,
+        step=step,
+        comment=f"Escalated to {len(targets)} approver(s)." if original else NOBODY_LEFT,
+        at=now,
+    )
+    publish(
+        events.ApprovalEscalated(
+            **_base_event(request),
+            step_id=step.pk,
+            step_name=step.name,
+            escalated_to_ids=tuple(sorted(targets)),
+            stand_ins=_stand_ins(targets),
+            original_approver_ids=original,
+            due_at=_due_at(step),
         )
+    )
     return True

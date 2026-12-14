@@ -25,11 +25,13 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
 from django.urls import URLPattern, get_resolver
+from django.utils import timezone
 
 from fortunex.modules.masters import company_banks
 from fortunex.modules.masters import services as masters
 from fortunex.modules.masters.models import ExchangeRate, PartyAddress, Season
 from fortunex.platform.access.domain.standard import ROLES
+from fortunex.platform.access.models import Delegation
 from fortunex.platform.approvals.models import ApprovalPolicy, ApprovalRequest
 from fortunex.platform.documents import intake
 from fortunex.platform.identity.models import UserCompanyAccess
@@ -92,6 +94,7 @@ BODY: dict[str, dict[str, Any]] = {
     "PATCH /api/v1/documents/{pk}": {**VERSION, "title": "New title"},
     "POST /api/v1/approvals/requests/{pk}/reject": {**VERSION, "comment": "No"},
     "POST /api/v1/approvals/requests/{pk}/return": {**VERSION, "comment": "No"},
+    "POST /api/v1/access/delegations/{pk}/end": {**VERSION, "reason": "Back at work"},
     "PUT /api/v1/ai/settings": {"ai_enabled": False},
     "PUT /api/v1/notifications/preferences": {
         "preferences": [{"type_code": "approvals.reminder", "email": False}]
@@ -113,6 +116,9 @@ def body_for(name: str, records: Records, team: str) -> dict[str, Any]:
     if "/approvals/requests/" in name:  # judged only with the right version
         request = ApprovalRequest.objects.get(pk=records.teams[team]["/api/v1/approvals/requests/"])
         body["row_version"] = request.row_version
+    if name == "POST /api/v1/access/delegations":
+        day = str(timezone.localdate())
+        body = {"delegate_id": str(uuid4()), "starts_on": day, "ends_on": day, "reason": "On leave"}
     if name == "POST /api/v1/masters/company-banks":
         body["company_id"] = records.shared["/api/v1/tenancy/companies/"]
     if name.startswith("POST /api/v1/documents/") and name.endswith(("/intake", "/versions")):
@@ -171,7 +177,16 @@ def records(world: World, costing_policy, handler, published) -> Records:
         holiday = BusinessHoliday.objects.create(
             group=tenant["group"], holiday_date=date(2026, 12, 16), name="Victory Day"
         )
+    stand_in = Delegation.objects.create(
+        group=tenant["group"],
+        delegator=world.people["rani.head"],
+        delegate=world.people["commercial"],
+        starts_on=timezone.localdate(),
+        ends_on=timezone.localdate(),
+        reason="On leave",
+    )
     made.shared = {
+        "/api/v1/access/delegations/": str(stand_in.pk),
         "address": str(address.pk),
         "/api/v1/masters/parties/": str(party.pk),
         "/api/v1/masters/company-banks/": str(bank.pk),

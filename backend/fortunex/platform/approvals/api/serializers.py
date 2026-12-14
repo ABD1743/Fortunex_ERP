@@ -87,14 +87,18 @@ class ApprovalRequestListSerializer(serializers.ModelSerializer):
 
 class ApproverSerializer(serializers.ModelSerializer):
     user = serializers.SerializerMethodField()
+    on_behalf_of = serializers.SerializerMethodField()
 
     class Meta:
         model = ApprovalStepApprover
-        fields = ["user", "source", "created_at"]
+        fields = ["user", "source", "on_behalf_of", "created_at"]
         read_only_fields = fields
 
     def get_user(self, obj: ApprovalStepApprover) -> dict[str, Any] | None:
         return _user(obj.user)
+
+    def get_on_behalf_of(self, obj: ApprovalStepApprover) -> dict[str, Any] | None:
+        return _user(obj.on_behalf_of)
 
 
 class ApprovalStepSerializer(serializers.ModelSerializer):
@@ -130,15 +134,19 @@ class ApprovalStepSerializer(serializers.ModelSerializer):
 
 class ApprovalActionSerializer(serializers.ModelSerializer):
     actor = serializers.SerializerMethodField()
+    on_behalf_of = serializers.SerializerMethodField()
     step_no = serializers.SerializerMethodField()
 
     class Meta:
         model = ApprovalAction
-        fields = ["id", "action", "actor", "step_no", "comment", "occurred_at"]
+        fields = ["id", "action", "actor", "on_behalf_of", "step_no", "comment", "occurred_at"]
         read_only_fields = fields
 
     def get_actor(self, obj: ApprovalAction) -> dict[str, Any] | None:
         return _user(obj.actor)
+
+    def get_on_behalf_of(self, obj: ApprovalAction) -> dict[str, Any] | None:
+        return _user(obj.on_behalf_of)
 
     def get_step_no(self, obj: ApprovalAction) -> int | None:
         return obj.step.step_no if obj.step else None
@@ -170,6 +178,7 @@ class InboxItemSerializer(serializers.ModelSerializer):
     request = ApprovalRequestListSerializer(read_only=True)
     is_overdue = serializers.SerializerMethodField()
     is_escalated = serializers.SerializerMethodField()
+    on_behalf_of = serializers.CharField(source="on_behalf_of_name", read_only=True, allow_null=True)
 
     class Meta:
         model = ApprovalStep
@@ -181,6 +190,7 @@ class InboxItemSerializer(serializers.ModelSerializer):
             "escalate_at",
             "is_overdue",
             "is_escalated",
+            "on_behalf_of",
             "request",
         ]
         read_only_fields = fields

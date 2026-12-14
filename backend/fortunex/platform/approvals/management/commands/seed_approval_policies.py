@@ -119,7 +119,15 @@ POLICIES = [
         ],
         "ACC-04",
     ),
+    (
+        "USER_ROLE",
+        "Role that approves or gives access",
+        "USER_ROLE",
+        [role_step(1, "Management approval", MGMT, "GROUP")],
+        "",
+    ),
 ]
+OWN_RULE = "Fortunex ERP — Management approves a powerful role before it counts."
 
 
 class Command(BaseCommand):
@@ -149,7 +157,7 @@ class Command(BaseCommand):
                 doc_type=doc_type,
                 steps=steps,
                 calendar_location_id=dhaka,
-                description=f"ERP Entry SOP — Order Life Cycle {reference}.",
+                description=f"ERP Entry SOP — Order Life Cycle {reference}." if reference else OWN_RULE,
             )
             existing = ApprovalPolicy.objects.filter(group=tenant, code=code).first()
             if existing is None:

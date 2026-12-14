@@ -12,6 +12,7 @@ import { DocumentInboxPage } from "@/modules/ai/DocumentInboxPage";
 import { DraftReviewPage } from "@/modules/ai/DraftReviewPage";
 import { ApprovalRequestPage } from "@/modules/approvals/ApprovalRequestPage";
 import { ApprovalsPage } from "@/modules/approvals/ApprovalsPage";
+import { StandInPage } from "@/modules/approvals/StandInPage";
 import { DocumentDetailPage } from "@/modules/documents/DocumentDetailPage";
 import { DocumentsPage } from "@/modules/documents/DocumentsPage";
 import { ProcessingQueuePage } from "@/modules/documents/ProcessingQueuePage";
@@ -37,6 +38,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <HomePage /> },
       { path: "approvals", element: <ApprovalsPage /> },
+      { path: "approvals/stand-in", element: <StandInPage /> },
       { path: "approvals/:requestId", element: <ApprovalRequestPage /> },
       { path: "ai/inbox", element: <DocumentInboxPage /> },
       { path: "ai/drafts/:draftId", element: <DraftReviewPage /> },

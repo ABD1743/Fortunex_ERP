@@ -1,5 +1,7 @@
+import SwapHorizOutlined from "@mui/icons-material/SwapHorizOutlined";
 import {
   Box,
+  Button,
   Link,
   MenuItem,
   Paper,
@@ -75,7 +77,14 @@ function InboxTable({ items }: { items: InboxItem[] }) {
             </TableCell>
             <TableCell>{docTypeLabel(item.request.doc_type)}</TableCell>
             <TableCell>{item.request.company_code}</TableCell>
-            <TableCell>{item.name}</TableCell>
+            <TableCell>
+              {item.name}
+              {item.on_behalf_of && (
+                <Typography variant="body2" color="text.secondary">
+                  For {item.on_behalf_of}
+                </Typography>
+              )}
+            </TableCell>
             <TableCell>{item.request.requested_by?.display_name ?? "—"}</TableCell>
             <TableCell>{formatDateTime(item.due_at)}</TableCell>
             <TableCell>
@@ -224,7 +233,12 @@ export function ApprovalsPage() {
 
   return (
     <Stack spacing={2}>
-      <Typography variant="h1">Approvals</Typography>
+      <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+        <Typography variant="h1">Approvals</Typography>
+        <Button component={RouterLink} to="/approvals/stand-in" variant="outlined" startIcon={<SwapHorizOutlined />}>
+          Stand-ins
+        </Button>
+      </Stack>
       <Tabs value={tab} onChange={(_, value: TabKey) => setParams(value === "inbox" ? {} : { tab: value })} aria-label="Approval lists">
         {TABS.map((t) => (
           <Tab key={t.key} value={t.key} label={t.label} />

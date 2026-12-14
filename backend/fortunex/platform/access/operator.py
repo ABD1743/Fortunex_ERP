@@ -8,7 +8,7 @@ from django.core.management.base import CommandError
 
 from fortunex.platform.access.domain.standard import MANAGEMENT, SYSTEM_ADMIN
 from fortunex.platform.access.notifications import EMERGENCY_GRANT
-from fortunex.platform.access.services import grants_in_force
+from fortunex.platform.access.selectors import grants_in_force
 from fortunex.platform.identity.models import User
 from fortunex.platform.notifications.services import Message, notify
 from fortunex.platform.tenancy.models import TenantGroup

@@ -44,10 +44,21 @@ const BUTTONS: { action: ApprovalActionName; label: string; icon: React.ReactEle
 function approverText(step: ApprovalStep): string {
   if (step.approvers.length > 0) {
     return step.approvers
-      .map((a) => `${a.user?.display_name ?? "—"}${a.source === "ESCALATION" ? " (escalation)" : ""}`)
+      .map((a) => {
+        const name = a.user?.display_name ?? "—";
+        if (a.on_behalf_of) return `${name} (for ${a.on_behalf_of.display_name})`;
+        return a.source === "ESCALATION" ? `${name} (escalation)` : name;
+      })
       .join(", ");
   }
   return step.approver_type === "ROLE" ? step.approver_roles.map(humanize).join(" / ") : "Named approver";
+}
+
+/** "Amit" or, when he stood in, "Amit for Rani". */
+function deciderText(step: ApprovalStep): string {
+  const decider = step.decided_by;
+  const standsFor = step.approvers.find((a) => a.user?.id === decider?.id)?.on_behalf_of;
+  return standsFor ? `${decider?.display_name} for ${standsFor.display_name}` : (decider?.display_name ?? "");
 }
 
 function StepsCard({ request }: { request: ApprovalRequestDetail }) {
@@ -76,7 +87,7 @@ function StepsCard({ request }: { request: ApprovalRequestDetail }) {
                 )}
                 {step.decided_by && (
                   <Typography variant="body2" sx={{ mt: 0.5 }}>
-                    {humanize(step.status)} by {step.decided_by.display_name}, {formatDateTime(step.decided_at)}
+                    {humanize(step.status)} by {deciderText(step)}, {formatDateTime(step.decided_at)}
                     {step.decision_comment && ` — “${step.decision_comment}”`}
                   </Typography>
                 )}
@@ -105,7 +116,8 @@ function TimelineCard({ request }: { request: ApprovalRequestDetail }) {
                   primary={`${ACTION_LABEL[entry.action]}${entry.step_no ? ` · step ${entry.step_no}` : ""}`}
                   secondary={
                     <>
-                      {entry.actor?.display_name ?? "Fortunex ERP"} · {formatDateTime(entry.occurred_at)}
+                      {entry.actor?.display_name ?? "Fortunex ERP"}
+                      {entry.on_behalf_of && ` for ${entry.on_behalf_of.display_name}`} · {formatDateTime(entry.occurred_at)}
                       {entry.comment && (
                         <Typography component="span" display="block" variant="body2" color="text.primary">
                           {entry.comment}
@@ -141,6 +153,8 @@ export function ApprovalRequestPage() {
   const decision = useApprovalDecision(requestId);
   const [pending, setPending] = useState<ApprovalActionName | null>(null);
   const request = query.data;
+  // Ids of teams and people mean nothing to a reader.
+  const attributes = Object.entries(request?.attributes ?? {}).filter(([key]) => !key.endsWith("_id"));
 
   const conflict = decision.error instanceof ApiProblem && decision.error.status === 409;
 
@@ -211,9 +225,9 @@ export function ApprovalRequestPage() {
             <Field label="Completed" value={formatDateTime(request.completed_at, request.time_zone)} />
             <Field label="Policy" value={request.policy_code} />
           </Box>
-          {Object.keys(request.attributes).length > 0 && (
+          {attributes.length > 0 && (
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 2 }}>
-              {Object.entries(request.attributes).map(([key, value]) => (
+              {attributes.map(([key, value]) => (
                 <Chip key={key} size="small" variant="outlined" label={`${humanize(key)}: ${String(value)}`} />
               ))}
             </Stack>

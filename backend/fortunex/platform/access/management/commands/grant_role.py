@@ -17,7 +17,8 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from fortunex.platform.access import operator as op
-from fortunex.platform.access.services import RoleGrant, grant_role, grants_in_force, lock_group
+from fortunex.platform.access.selectors import grants_in_force
+from fortunex.platform.access.services import RoleGrant, grant_role, lock_group
 from fortunex.platform.audit import writer
 from fortunex.platform.tenancy.db import apply_rls_context
 from fortunex.platform.tenancy.models import Company

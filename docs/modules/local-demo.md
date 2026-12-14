@@ -18,7 +18,7 @@ Open http://localhost:5173 and choose a person. Stop with Ctrl+C. `-Reset` first
 |---|---|---|
 | Sign-in | Choose a demo person. `backend/localdemo` signs a token with a key made on this PC; the API checks it with its normal validator | Microsoft Entra ID |
 | Roles and teams | Real ones, given to the demo people (`localdemo/people.py`) | Given by an administrator |
-| Approvers | Found by the demo person's role (`localdemo/access.py`) | Role & Data Scope module (its step 3) |
+| Approvers | Found by role and team, with stand-ins | The same code |
 | Database | `fortunex_demo`, separate from the development database. The API signs in as `fx_demo_app`, which cannot bypass row-level security | `fx_app`, with the same limits |
 | Documents | A local folder, no malware scan, no OCR | Azure Blob, Defender, Document Intelligence |
 | Workers | Run all the time, started again when they stop | Container Apps jobs, every minute |
@@ -44,6 +44,7 @@ Open http://localhost:5173 and choose a person. Stop with Ctrl+C. `-Reset` first
 5. **Merchandiser**: *Check again*. The order is no longer blocked.
 6. Upload the same file again: it is recognised as a duplicate.
 7. **Sweater Merchandiser** (Team Amit) and **Dubai Merchandiser**: see none of this. As **Commercial Head**, open a document and give it to Team Amit: now the sweater merchandiser sees it.
+8. **Commercial Head**: user menu, *Stand-ins for approvals*, hand over to the Business Head for some days. As **Business Head**, a new buyer now waits under *Approvals*, marked "For Demo Commercial Head".
 
 **It ends there.** "Send for approval" stays off, because no ERP module saves Sale Orders yet; the screen says so. The ERP Agent's sample orders have ship dates in 2026 that have passed, so each shows a warning and a red band. Use orders with future dates, or turn the rule `ORD-SHIP-PAST` off in *AI automation* as Management.
 

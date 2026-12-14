@@ -132,6 +132,7 @@ SPECTACULAR_SETTINGS: dict[str, Any] = {
         "ApproverTypeEnum": "fortunex.platform.approvals.models.APPROVER_TYPE_CHOICES",
         "ApproverSourceEnum": "fortunex.platform.approvals.models.APPROVER_SOURCE_CHOICES",
         "ApprovalActionTypeEnum": "fortunex.platform.approvals.models.ACTION_TYPE_CHOICES",
+        "DelegationStatusEnum": "fortunex.platform.access.api.serializers.DELEGATION_STATUS_CHOICES",
         "NotificationCategoryEnum": "fortunex.platform.notifications.models.CATEGORY_CHOICES",
         "NotificationChannelEnum": "fortunex.platform.notifications.models.CHANNEL_CHOICES",
         "NotificationDeliveryStatusEnum": "fortunex.platform.notifications.models.DELIVERY_STATUS_CHOICES",
@@ -196,9 +197,10 @@ FORTUNEX: dict[str, Any] = {
     "COMPANY_HEADER": "HTTP_X_COMPANY_ID",
     # Local time at which a business day ends; SOP deadlines ("Day 1") fall due then.
     "BUSINESS_DAY_END": env.str("BUSINESS_DAY_END", "18:00"),
-    # Dotted path of the ApproverDirectory that finds users by role (Role & Data Scope module).
-    # Empty: only approval steps assigned to a named user can be resolved.
-    "APPROVER_DIRECTORY": env.str("APPROVER_DIRECTORY", ""),
+    # Dotted path of the ApproverDirectory that finds approvers by role, team and stand-in.
+    "APPROVER_DIRECTORY": env.str(
+        "APPROVER_DIRECTORY", "fortunex.platform.access.directory.AccessApproverDirectory"
+    ),
     # Steps handled per run of process_approval_deadlines.
     "APPROVAL_DEADLINE_BATCH": env.int("APPROVAL_DEADLINE_BATCH", 500),
     # Dotted path of the e-mail sender (notifications). Empty: in-app notifications only.

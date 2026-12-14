@@ -17,6 +17,7 @@ const DOC_TYPE_LABELS: Record<string, string> = {
   CONTAINER_COSTING: "Container costing",
   PARTY: "New party",
   PAYMENT: "Payment",
+  USER_ROLE: "Role for a person",
 };
 
 export function docTypeLabel(code: string): string {
@@ -92,4 +93,5 @@ export const ACTION_LABEL: Record<ApprovalTimelineEntry["action"], string> = {
   REMINDED: "Reminder sent",
   ESCALATED: "Escalated",
   ESCALATION_FAILED: "Escalation failed",
+  APPROVERS_CHANGED: "Approvers changed",
 };

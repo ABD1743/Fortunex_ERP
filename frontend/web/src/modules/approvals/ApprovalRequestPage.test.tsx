@@ -51,4 +51,29 @@ describe("ApprovalRequestPage", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Approve" }).at(-1)!);
     expect(await screen.findByText(/Someone acted on this request/)).toBeInTheDocument();
   });
+
+  it("shows for whom a stand-in decided, and no ids", async () => {
+    const [first, ...rest] = detail.steps;
+    const amit = { id: "u-amit", display_name: "Amit Head" };
+    const rani = { id: "u-bh", display_name: "Rani Head" };
+    const decided = {
+      ...detail,
+      attributes: { business_team_id: "0198-team", order_type: "FOB" },
+      steps: [
+        {
+          ...first!,
+          status: "APPROVED" as const,
+          decided_by: amit,
+          decided_at: "2020-01-01T10:00:00Z",
+          approvers: [{ user: amit, source: "DELEGATION" as const, on_behalf_of: rani, created_at: "2019-12-31T05:00:00Z" }],
+        },
+        ...rest,
+      ],
+    };
+    renderPage(<ApprovalRequestPage />, { api: fakeApi({ "/api/v1/approvals/requests/req-1": decided }), ...route });
+    expect(await screen.findByText(/Approved by Amit Head for Rani Head/)).toBeInTheDocument();
+    expect(screen.getByText("Approver: Amit Head (for Rani Head)")).toBeInTheDocument();
+    expect(screen.queryByText(/0198-team/)).not.toBeInTheDocument();
+    expect(screen.getByText("Order type: FOB")).toBeInTheDocument();
+  });
 });

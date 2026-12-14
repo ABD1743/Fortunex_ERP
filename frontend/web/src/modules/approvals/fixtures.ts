@@ -28,6 +28,7 @@ export const inboxItem: InboxItem = {
   escalate_at: "2020-01-02T12:00:00Z",
   is_overdue: true,
   is_escalated: false,
+  on_behalf_of: null,
   request: summary,
 };
 
@@ -54,7 +55,7 @@ export const detail: ApprovalRequestDetail = {
       decided_by: null,
       decided_at: null,
       decision_comment: "",
-      approvers: [{ user: { id: "u-bh", display_name: "Business Head" }, source: "ASSIGNED", created_at: "2019-12-31T05:00:00Z" }],
+      approvers: [{ user: { id: "u-bh", display_name: "Business Head" }, source: "ASSIGNED", on_behalf_of: null, created_at: "2019-12-31T05:00:00Z" }],
     },
     {
       id: "step-2",
@@ -77,6 +78,6 @@ export const detail: ApprovalRequestDetail = {
     },
   ],
   actions: [
-    { id: "a-1", action: "SUBMITTED", actor: { id: "u-maker", display_name: "Asha Merchant" }, step_no: null, comment: "", occurred_at: "2019-12-31T05:00:00Z" },
+    { id: "a-1", action: "SUBMITTED", actor: { id: "u-maker", display_name: "Asha Merchant" }, on_behalf_of: null, step_no: null, comment: "", occurred_at: "2019-12-31T05:00:00Z" },
   ],
 };

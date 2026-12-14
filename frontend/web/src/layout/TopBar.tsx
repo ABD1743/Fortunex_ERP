@@ -61,6 +61,9 @@ export function TopBar({ onToggleNav }: { onToggleNav: () => void }) {
               <ListItemText primary={me.display_name} secondary={me.email} />
             </MenuItem>
           )}
+          <MenuItem component={RouterLink} to="/approvals/stand-in" onClick={() => setAnchor(null)}>
+            Stand-ins for approvals
+          </MenuItem>
           <MenuItem component={RouterLink} to="/settings/notifications" onClick={() => setAnchor(null)}>
             Notification settings
           </MenuItem>

@@ -27,7 +27,6 @@ ENTRA_REQUIRED_SCOPE = "access_as_user"
 
 FORTUNEX = {
     **FORTUNEX,
-    "APPROVER_DIRECTORY": "localdemo.access.DemoApproverDirectory",
     "DOCUMENT_STORAGE": "local",
     "DOCUMENT_LOCAL_ROOT": str(demo.DIR / "documents"),
     "FIELD_ENCRYPTION_KEYS": (
