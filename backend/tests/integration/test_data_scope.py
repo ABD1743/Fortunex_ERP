@@ -8,6 +8,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from fortunex.platform.access.models import BusinessTeam, BusinessTeamMember, DataScope, UserRole
+from fortunex.platform.access.services import RoleConflictFound, RoleGrant, grant_role
 from fortunex.platform.ai import review, worker
 from fortunex.platform.ai.domain.rules import DraftStatus
 from fortunex.platform.ai.models import Draft, ExtractionRun
@@ -18,6 +19,7 @@ from fortunex.platform.documents import visibility
 from fortunex.platform.documents.models import Document
 from fortunex.platform.identity.models import UserCompanyAccess
 from fortunex.shared_kernel.application.context import RequestContext, use_context
+from fortunex.shared_kernel.application.permissions import declared_permissions
 from fortunex.shared_kernel.domain.errors import AccessDenied, InvalidStateTransition, NotFound
 from tests.integration.approvals_support import user_step
 from tests.integration.scope_support import World, order, world
@@ -337,3 +339,18 @@ def test_the_teams_offered_for_an_upload_are_the_ones_the_server_accepts(world, 
         assert {t["code"] for t in offered} == accepted, key
     assert client.get(f"{path}?for=no.such").status_code == 400
     assert api(world.people["admin"]).get(f"{path}?for=documents.upload").json() == []
+
+
+def test_full_access_works_everywhere_but_approves_for_nobody(world, api):
+    owner = world.person("owner", "SYSTEM_ADMIN")
+    grant_role(world.tenant["group"].pk, RoleGrant(owner.pk, "FULL_ACCESS", "Owner of the ERP"))
+    assert set(api(owner).get("/api/v1/me").json()["permissions"]) == set(declared_permissions())
+
+    doc, draft = world.read("rani", "rani.csv", order("Falabella", "PO-1"))
+    assert seen(world, "owner") == ({doc.pk}, {draft.pk})
+    give(world, "owner", "AMIT", doc)  # any team's record, to any team
+    assert seen(world, "amit")[0] == {doc.pk}
+
+    for approver in ("MANAGEMENT", "COMMERCIAL_HEAD", "ACCOUNTS_HEAD", "BUSINESS_HEAD", "INTERNAL_AUDIT"):
+        with pytest.raises(RoleConflictFound):
+            grant_role(world.tenant["group"].pk, RoleGrant(owner.pk, approver, "Not together"))

@@ -116,4 +116,21 @@ Until the Role & Data Scope module ships, the permission checker denies everythi
 
 ## 8. Later
 
-Payment and price terms, business teams, colours, sizes, UoM and HS codes (rest of P2.2); party bank accounts (P2.5); Mozart party import with `core.external_ref`; AI party drafts (module 4).
+Payment and price terms, business teams, colours, sizes, UoM and HS codes (rest of P2.2); party bank accounts (P2.5); AI party drafts (module 4).
+
+## 9. Opening data
+
+`manage.py import_opening_masters FILE.xlsx --email WHO --reason "Where it comes from" [--apply]` fills an empty ERP from one workbook. Without `--apply` it only shows what it would do. One wrong row stops the whole file.
+
+| Sheet | Columns (*required*) |
+|---|---|
+| Parties | *Code*, *Name*, *Roles* (comma), *Country* (ISO), *Status* (`ACTIVE` / `DRAFT`), Scope, Currency, Owner (code, for brands), Companies (codes), Related, Note |
+| Addresses | *Party*, *Type*, *Line 1*, *City*, *Country*, Label, Line 2, State, Postal code |
+| Contacts | *Party*, *Name*, Email, Phone, Primary |
+| Seasons | *Code*, *Name*, *Type*, *Year*, Buyer |
+| Teams | *Team*, *Buyer*, Note |
+
+* All rules of §3 count. A row the ERP already has is skipped and never changed, so a second run is harmless.
+* **`ACTIVE` skips the approval of §2.** It is for parties already approved in the system they come from. `approved_by` stays empty, and the audit trail has `OPENING_DATA` with the reason. Anything doubtful goes in as `DRAFT` and takes the normal way to the Commercial Head.
+* The command needs the database login; there is no screen or API for it.
+* Parties that look alike are listed as `CHECK`. The operator decides, and merges them on screen if needed.

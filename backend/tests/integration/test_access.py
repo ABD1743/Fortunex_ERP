@@ -69,7 +69,7 @@ def run(command: str, *args: str) -> str:
 # --- seeds -----------------------------------------------------------------------------------------
 def test_seeds_create_the_standard_set_once(access):
     group = access["group"].pk
-    assert Role.objects.filter(group_id=group, is_system=True).count() == 18
+    assert Role.objects.filter(group_id=group, is_system=True).count() == 19
     assert BusinessTeam.objects.filter(group_id=group).count() == 7
     assert Permission.objects.filter(is_active=True).count() == len(catalogue.declared_permissions())
     merchant = Role.objects.get(group_id=group, code="MERCHANT")
@@ -105,9 +105,10 @@ def test_a_release_never_gives_back_what_an_administrator_removed(access, monkey
     result = seed.sync_permissions()
     assert result.added == (new.code,)
     assert result.retired == (retired.code,)
-    assert result.granted == 1
+    assert result.granted == 2  # the merchant, and the role that holds everything
     codes = set(Role.objects.get(code="MERCHANT").permissions.values_list("code", flat=True))
     assert new.code in codes
+    assert Role.objects.get(code="FULL_ACCESS").permissions.filter(code=new.code).exists()
     assert "masters.edit_parties" not in codes
     assert not Permission.objects.get(code=retired.code).is_active
 
@@ -292,7 +293,7 @@ def test_api_role_sees_its_group_only_and_cannot_delete_history(access, person, 
     other = TenantGroup.objects.create(code="OTHER", name="Other group")
     seed.seed_standard_access(other.pk)
     with as_app_role(RequestContext(correlation_id="t", group_id=access["group"].pk)):
-        assert Role.objects.count() == 18  # not 36
+        assert Role.objects.count() == 19  # not 38
         assert UserRole.objects.count() == 1
         with connection.cursor() as c:
             c.execute("DELETE FROM adm.user_role WHERE id = %s", [row.pk])

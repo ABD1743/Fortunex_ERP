@@ -109,4 +109,7 @@ def test_every_type_ai_can_read_has_a_reviewer():
 
 
 def test_the_working_roles_are_all_but_the_viewer():
-    assert set(EVERY_WORKING_ROLE) == {r.code for r in ROLES} - {"VIEWER"}
+    assert set(EVERY_WORKING_ROLE) == {r.code for r in ROLES} - {
+        "VIEWER",
+        "FULL_ACCESS",
+    }  # it gets everything in the seed

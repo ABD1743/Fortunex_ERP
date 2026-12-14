@@ -13,6 +13,8 @@ from fortunex.platform.access.domain.rules import Conflict, ConflictSeverity, Sc
 
 SYSTEM_ADMIN = "SYSTEM_ADMIN"
 MANAGEMENT = "MANAGEMENT"
+#: Holds every permission, also those of modules that come later (``seed``).
+FULL_ACCESS = "FULL_ACCESS"
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +99,14 @@ ROLES = (
         _NONE,
         needs_approval=True,
     ),
+    StandardRole(
+        FULL_ACCESS,
+        "Full Access Administrator",
+        "Sees and works on everything in every team. Approves nothing in place of the approvers. "
+        "For the ERP owner only.",
+        _ALL,
+        needs_approval=True,
+    ),
     StandardRole("VIEWER", "Viewer", "Reads what is given person by person.", _NONE),
 )
 
@@ -113,9 +123,10 @@ CONFLICTS = (
     Conflict("COMMERCIAL_HEAD", MANAGEMENT, _W, "Would approve container costing twice."),
     Conflict("COMMERCIAL_EXEC", "ACCOUNTS_EXEC", _W, "Would issue and book the same invoice."),
     *(
-        Conflict(SYSTEM_ADMIN, role.code, _B, _POWER)
+        Conflict(administrator, role.code, _B, _POWER)
+        for administrator in (SYSTEM_ADMIN, FULL_ACCESS)
         for role in ROLES
-        if role.needs_approval and role.code != SYSTEM_ADMIN
+        if role.needs_approval and role.code not in (SYSTEM_ADMIN, FULL_ACCESS)
     ),
 )
 

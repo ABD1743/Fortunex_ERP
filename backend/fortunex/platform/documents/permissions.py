@@ -2,7 +2,8 @@
 
 from fortunex.shared_kernel.application.permissions import PermissionKind, declare
 
-#: Every standard role except VIEWER. Whose documents they see depends on the role's scope.
+#: Every standard role except VIEWER, and FULL_ACCESS, which holds every permission anyway.
+#: Whose documents they see depends on the role's scope.
 EVERY_WORKING_ROLE = (
     "MANAGEMENT",
     "BUSINESS_HEAD",

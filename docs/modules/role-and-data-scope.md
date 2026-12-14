@@ -279,11 +279,14 @@ The 18 roles of [06 §7.5](../architecture/06-mvp-database-design.md), with job 
 | ACCOUNTS_EXEC | Accounts Executive | ALL | — | |
 | HR | HR, Admin | NONE | — | |
 | SYSTEM_ADMIN | System Administrator | NONE | — | Yes |
+| FULL_ACCESS | The ERP owner | ALL | — | Yes |
 | VIEWER | — | NONE | — | |
 
 People serving several teams, such as QA and Technical, are members of each. Further roles can be created by copying one; approval policies accept any active role.
 
 `SYSTEM_ADMIN` sets up access but sees no orders, prices or drafts. The current role sheet says "full access"; the difference is decision 1 in §15.
+
+`FULL_ACCESS` is for the one person who owns the ERP, added on 14 December 2026 at their request. It holds every permission on every team's records, and those of later modules by itself. It is no approver: purchase orders, buyers and payments still go to the people named in the approval policies, and nobody approves their own work. Given with `grant_role … --break-glass`, every administrator and Management user is told.
 
 ## 8. Control over access itself
 
@@ -294,7 +297,7 @@ People serving several teams, such as QA and Technical, are members of each. Fur
 | INTERNAL_AUDIT + BUSINESS_HEAD, MERCH_MANAGER, MERCHANT or DATA_ENTRY | BLOCK | Would enter or second-approve a BOM they audit |
 | ACCOUNTS_HEAD + MANAGEMENT | BLOCK | Would check and release the same payment |
 | COMMERCIAL_HEAD + MANAGEMENT | WARN | Would approve container costing twice |
-| SYSTEM_ADMIN + any role that approves | BLOCK | Could grant access and use it |
+| SYSTEM_ADMIN or FULL_ACCESS + any role that approves | BLOCK | Could grant access and use it |
 | COMMERCIAL_EXEC + ACCOUNTS_EXEC | WARN | Would issue and book the same invoice |
 
 A pair counts when both roles overlap in company and dates. `BLOCK` refuses the grant. `WARN` needs a written reason and appears in the access review. Checks run with the user's row locked, so two administrators cannot create a conflict at the same moment. The approval engine still enforces maker ≠ checker and different approvers per step.
@@ -446,7 +449,7 @@ All five recommendations were accepted on 13 December 2026.
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | May System Administrators see business data? The role sheet says "full access" | **No.** They set up access; Management and Audit see everything |
+| 1 | May System Administrators see business data? The role sheet says "full access" | **No.** They set up access; Management and Audit see everything. Since 14 December 2026 one login, the ERP owner's, also holds `FULL_ACCESS` (§7) |
 | 2 | Must Management approve the grants marked in §7? | **Yes**, for those seven roles only. Merchants and others are granted at once |
 | 3 | May merchants see other teams' orders? | **No**, own team only. Extra access per person, with an end date |
 | 4 | Delegation: approvals only, at most 60 days? | **Yes.** Wider access is given openly as a role or scope |

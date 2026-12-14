@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from fortunex.platform.access.domain.standard import CONFLICTS, ROLES, TEAMS
+from fortunex.platform.access.domain.standard import CONFLICTS, FULL_ACCESS, ROLES, TEAMS
 from fortunex.platform.access.models import BusinessTeam, Permission, Role, RoleConflict, RolePermission
 from fortunex.shared_kernel.application.permissions import PermissionDef, declared_permissions
 
@@ -54,7 +54,9 @@ def _grant_defaults(roles: list[Role], permissions: list[Permission]) -> int:
     for permission in permissions:
         entry = catalogue.get(permission.code)
         for role in roles:
-            if entry is None or role.code not in entry.default_roles or (role.pk, permission.pk) in held:
+            if entry is None or (role.pk, permission.pk) in held:
+                continue
+            if role.code != FULL_ACCESS and role.code not in entry.default_roles:
                 continue
             RolePermission.objects.create(group_id=role.group_id, role=role, permission=permission)
             granted += 1

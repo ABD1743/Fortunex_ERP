@@ -71,7 +71,7 @@ def test_a_lasting_administrator_has_every_company_and_no_end():
 
 def test_standard_roles_cover_every_approval_policy():
     codes = [r.code for r in ROLES]
-    assert len(codes) == len(set(codes)) == 18
+    assert len(codes) == len(set(codes)) == 19
     assert all(re.match(ROLE_CODE_SQL, c) for c in codes)
     named = {
         role
@@ -81,7 +81,8 @@ def test_standard_roles_cover_every_approval_policy():
     }
     assert named <= set(codes)
     # Whoever approves something gets the role only after an approval.
-    assert {r.code for r in ROLES if r.needs_approval} == named | {"SYSTEM_ADMIN"}
+    assert {r.code for r in ROLES if r.needs_approval} == named | {"SYSTEM_ADMIN", "FULL_ACCESS"}
+    assert "FULL_ACCESS" not in named  # it does everything except approving for others
 
 
 def test_standard_conflicts_name_known_roles_once():

@@ -452,6 +452,7 @@ def test_which_roles_need_management(office):
         "COMMERCIAL_HEAD",
         "ACCOUNTS_HEAD",
         "SYSTEM_ADMIN",
+        "FULL_ACCESS",
     }
     office.person("fresh", None)
     row, request = ask(office, "fresh", "MERCHANT")
